@@ -6729,5 +6729,103 @@ function calcCalib(list, dateType='all', dateValue='') {
     Local save mode
 </div>
 
+
+<script>
+/* PASDASHBOARD folder-based annual calibration matrix */
+let PAS_CAL_FOLDERS = [];
+function pasLoadFolders(){
+  try { PAS_CAL_FOLDERS = JSON.parse(localStorage.getItem('suite_calibration_folders') || '[]'); } catch(e){ PAS_CAL_FOLDERS=[]; }
+  // Migrate existing instrument records into folders once, preserving records.
+  (equipmentList || []).forEach(r=>{
+    if(!r.folderId){
+      let f=PAS_CAL_FOLDERS.find(x=>x.plant===r.plant && String(x.name).toLowerCase()===String(r.type||'Uncategorized Instrument').toLowerCase());
+      if(!f){ f={id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),name:r.type||'Uncategorized Instrument',plant:r.plant||'Plant 1',area:r.area||r.section||''}; PAS_CAL_FOLDERS.push(f); }
+      r.folderId=f.id;
+    }
+  });
+  pasSaveFolders();
+}
+function pasSaveFolders(){ localStorage.setItem('suite_calibration_folders',JSON.stringify(PAS_CAL_FOLDERS)); }
+function openEquipModal(){
+  if(!isAdminUser()) return;
+  const name=prompt('Instrument Name / Folder Name:'); if(!name || !name.trim()) return;
+  const plant=prompt('Plant (Plant 1, Plant 2, or PreMix Plant):','Plant 1'); if(!plant) return;
+  const area=prompt('Area / Section:',''); if(area===null) return;
+  const folder={id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name:name.trim(),plant:plant.trim(),area:area.trim()};
+  PAS_CAL_FOLDERS.push(folder); pasSaveFolders(); renderCalibModule();
+  setTimeout(()=>{ const d=document.getElementById('pas-folder-'+folder.id); if(d)d.open=true; },0);
+}
+function addInstrumentCodeToFolder(folderId){
+  if(!isAdminUser())return;
+  const f=PAS_CAL_FOLDERS.find(x=>String(x.id)===String(folderId));if(!f)return;
+  const rec={id:Date.now()+Math.floor(Math.random()*1000),folderId:f.id,plant:f.plant,type:f.name,area:f.area||'',code:'',pr:'',po:'',calibrationCycles:[],externalCalibrations:[],internalCalibrations:[]};
+  equipmentList.push(rec);saveStorage();renderCalibModule();
+  setTimeout(()=>{const d=document.getElementById('pas-folder-'+folderId);if(d)d.open=true;document.querySelector(`[data-pas-code-id="${rec.id}"]`)?.focus();},0);
+}
+function pasSaveEquipmentCode(recordId,value){
+  if(!isAdminUser())return;
+  const rec=equipmentList.find(r=>String(r.id)===String(recordId));if(!rec)return;
+  const code=String(value||'').trim();
+  if(code && equipmentList.some(r=>String(r.id)!==String(recordId)&&r.folderId===rec.folderId&&String(r.code||'').trim().toLowerCase()===code.toLowerCase())){alert('This equipment code already exists in this folder.');return;}
+  rec.code=code;saveStorage();renderCalibModule();renderSummaryModule();
+}
+
+function copyCalibrationDataToCode(recordId){
+  if(!isAdminUser()) return;
+  const source=equipmentList.find(r=>String(r.id)===String(recordId)); if(!source)return;
+  const targetCode=prompt('Copy calibration details from '+source.code+' to which equipment code?'); if(!targetCode || !targetCode.trim())return;
+  const target=equipmentList.find(r=>r.folderId===source.folderId && String(r.code||'').toLowerCase()===targetCode.trim().toLowerCase());
+  if(!target){alert('Target code was not found in this folder. Add the code row first.');return;}
+  if(!confirm('Replace '+target.code+' calibration details with a copy from '+source.code+'? The copied details will remain editable.'))return;
+  target.calibrationCycles=JSON.parse(JSON.stringify(normalizeSharedCalibrationCycles(source))).map(c=>({...c,codes:[target.code],external:(c.external||[]).map(e=>({...e,codes:[target.code],id:'ce_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6)})),internal:(c.internal||[]).map(e=>({...e,codes:[target.code],id:'ce_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,6)}))}));
+  target.externalCalibrations=flattenSharedCalibrationCycles(target.calibrationCycles,'external');
+  target.internalCalibrations=flattenSharedCalibrationCycles(target.calibrationCycles,'internal');
+  saveStorage();renderCalibModule();renderSummaryModule();renderCalendarModule();
+}
+function openNewCalibrationMonthEditor(recordId,year,month){
+  if(!isAdminUser())return;
+  const rec=equipmentList.find(r=>String(r.id)===String(recordId)); if(!rec)return;
+  const cycles=normalizeSharedCalibrationCycles(rec);
+  const cycle={id:'cy_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),pr:'',po:'',codes:[rec.code],external:[],internal:[]};
+  rec.calibrationCycles=[...cycles,cycle];
+  calibrationOccurrenceEditState={ids:[String(rec.id)],cycleId:cycle.id,type:'external',entryIndex:-1,entryId:'',isNew:true,removedIds:[]};
+  const typeSelect=document.getElementById('cal-edit-type');
+  if(typeSelect){typeSelect.innerHTML=document.getElementById('eq-shared-type')?.innerHTML||''; if(![...typeSelect.options].some(o=>o.value===rec.type))typeSelect.add(new Option(rec.type,rec.type));typeSelect.value=rec.type||'';}
+  document.getElementById('cal-edit-plant').value=rec.plant||'Plant 1';
+  document.getElementById('cal-edit-calibration-type').value='external';
+  document.getElementById('cal-edit-pr').value=''; document.getElementById('cal-edit-po').value='';
+  document.getElementById('cal-edit-sched').value=String(year)+'-'+String(month).padStart(2,'0')+'-01';
+  document.getElementById('cal-edit-calib').value=''; document.getElementById('cal-edit-by').value='';
+  document.getElementById('cal-edit-kind').textContent='NEW CALIBRATION ENTRY';
+  document.getElementById('cal-edit-cycle').textContent='New monthly entry';
+  document.getElementById('cal-edit-codes').innerHTML=`<div class="cal-edit-code-row rounded-xl border border-slate-700/70 p-2"><label class="block text-slate-400 text-[9px] mb-1">Equipment Code</label><input type="text" data-record-id="${escapeAttr(rec.id)}" value="${escapeAttr(rec.code||'')}" required class="cal-edit-code w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"></div>`;
+  document.getElementById('modal-calibration-occurrence-edit').classList.remove('hidden');
+}
+function renderCalibrationMonthMatrix(records){
+  const host=document.getElementById('calib-month-matrix'), yearSelect=document.getElementById('calib-matrix-year'); if(!host||!yearSelect)return;
+  pasLoadFolders();
+  const years=new Set([String(new Date().getFullYear())]);
+  (records||[]).forEach(r=>normalizeSharedCalibrationCycles(r).forEach(c=>['external','internal'].forEach(t=>(c[t]||[]).forEach(e=>{let d=String(e.sched||'');if(/^\d{4}/.test(d))years.add(d.slice(0,4));}))));
+  const prev=yearSelect.value, ys=[...years].sort((a,b)=>+b-+a);
+  yearSelect.innerHTML=ys.map(y=>`<option value="${y}">${y}</option>`).join('');yearSelect.value=ys.includes(prev)?prev:String(new Date().getFullYear());
+  const year=yearSelect.value, months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
+  host.innerHTML=folders.map(f=>{
+    const list=(records||[]).filter(r=>r.folderId===f.id).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
+    const rows=list.map((r,i)=>{
+      const cells=months.map((m,mi)=>{
+        const entries=[];
+        normalizeSharedCalibrationCycles(r).forEach(c=>['external','internal'].forEach(t=>(c[t]||[]).forEach((e,ei)=>{const d=String(e.sched||e.dateSched||'');if(d.slice(0,4)===year&&Number(d.slice(5,7))===mi+1)entries.push({c,t,ei,e});})));
+        if(!entries.length)return `<td class="border border-slate-700/70 p-1 text-center"><button type="button" ${isAdminUser()?`onclick="openNewCalibrationMonthEditor('${escapeAttr(r.id)}','${year}',${mi+1})"`:'disabled'} class="w-full rounded px-1 py-2 text-[9px] text-slate-500 hover:bg-sky-500/10">＋ Add</button></td>`;
+        return `<td class="border border-slate-700/70 p-1"><div class="flex flex-col gap-1">${entries.map(x=>{const st=getSubCalibStatus(x.e.sched||'',x.e.calib||'');return `<button type="button" ${isAdminUser()?`onclick="openCalibrationOccurrenceEditor(['${escapeAttr(r.id)}'],'${escapeAttr(x.c.id)}','${x.t}',${x.ei})"`:'disabled'} class="w-full rounded border px-1 py-1 text-[9px] ${st==='DONE'||st==='OVERDUE, DONE'?'bg-emerald-500/15 text-emerald-300':st==='OVERDUE'?'bg-red-500/15 text-red-300':'bg-blue-500/10 text-blue-300'}">${x.t==='external'?'E':'I'} · ${escapeHtml(x.e.sched||'')}<span class="block">${escapeHtml(x.e.pr||'')} ${escapeHtml(x.e.po||'')}</span></button>`}).join('')}</div></td>`;
+      }).join('');
+      return `<tr><td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${escapeHtml(r.area||f.area||'')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}')" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px]">Copy details</button>`:''}</td></tr>`;
+    }).join('');
+    return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span><span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr><th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="16" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}<p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
+  }).join('')||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
+}
+document.addEventListener('DOMContentLoaded',()=>{pasLoadFolders();});
+</script>
+
 </body>
 </html>
