@@ -7385,8 +7385,14 @@ function calibEntries(rec){
 (function(){
   // Executive Summary: lay it out like the screen view, then scale it to one landscape page.
   function onePage(section){
+    // Measure the screen view first, so the PDF keeps the same proportions.
+    const width=Math.max(1000,section.offsetWidth);
+    const cards=[...section.querySelectorAll('#exec-charts>div')];
+    const height=Math.min(Math.max(...cards.map(c=>c.offsetHeight),260), width*0.34);
+    prepare(section,true);
     document.documentElement.classList.add('pdf-onepage');
-    prepare(section);
+    section.style.setProperty('width',width+'px','important');
+    [section.querySelector('#exec-charts'),...cards].forEach(el=>el?.style.setProperty('height',height+'px','important'));
     section.style.zoom='';
     // Keep the page readable: list the top 6 downtime rows and say how many more there are.
     section.querySelectorAll(':scope>:nth-child(5) tbody').forEach(body=>{
@@ -7397,11 +7403,12 @@ function calibEntries(rec){
       body.closest('table').after(note);
     });
     // 990 x 715 px fits inside A4 or Letter landscape with the page margins.
-    section.style.zoom=Math.min(990/1600, 690/section.getBoundingClientRect().height);
+    section.style.zoom=Math.min(990/width, 690/section.getBoundingClientRect().height);
   }
   function clear(){
     document.documentElement.classList.remove('pdf-onepage');
-    const summary=document.getElementById('module-summary'); if(summary) summary.style.zoom='';
+    const summary=document.getElementById('module-summary'); if(summary){ summary.style.zoom=''; summary.style.removeProperty('width');
+      summary.querySelectorAll('#exec-charts, #exec-charts>div').forEach(el=>el.style.removeProperty('height')); }
     removePictures();
     window.dispatchEvent(new Event('resize'));
   }
@@ -7409,32 +7416,33 @@ function calibEntries(rec){
     document.querySelectorAll('.pdf-more').forEach(e=>e.remove());
     document.querySelectorAll('.pdf-hidden-row').forEach(e=>e.classList.remove('pdf-hidden-row'));
     document.querySelectorAll('.print-chart').forEach(i=>i.remove());
-    document.querySelectorAll('.has-print-chart').forEach(b=>b.classList.remove('has-print-chart'));
+    document.querySelectorAll('.has-print-chart').forEach(b=>{
+      b.classList.remove('has-print-chart');
+      if(b.dataset.screenStyle!==undefined){ b.setAttribute('style',b.dataset.screenStyle); delete b.dataset.screenStyle; }
+    });
   }
-  function prepare(section){
+  function prepare(section,isSummary){
     removePictures();
     section?.querySelectorAll('canvas:not(.pareto-overlay-canvas)').forEach(canvas=>{
       const chart=window.Chart?.getChart?.(canvas); if(!chart) return;
-      const box=canvas.parentElement;
-      const round=['doughnut','pie'].includes(chart.config.type);
-      const one=document.documentElement.classList.contains('pdf-onepage');
-      const w=one?(round?410:700):(round?360:1040), h=one?450:(round?340:420);
-      const boxStyle=box.getAttribute('style'), canvasStyle=canvas.getAttribute('style');
-      const ratio=chart.options.devicePixelRatio, keep=chart.options.maintainAspectRatio;
-      [box,canvas].forEach(el=>['width','min-width','max-width'].forEach(k=>el.style.setProperty(k,w+'px','important')));
-      [box,canvas].forEach(el=>['height','min-height','max-height'].forEach(k=>el.style.setProperty(k,h+'px','important')));
-      chart.options.devicePixelRatio=2; chart.options.maintainAspectRatio=false;
-      chart.resize(w,h); chart.update('none'); chart.$drawParetoFrontOverlay?.();
+      const box=canvas.parentElement, w=box.offsetWidth, h=box.offsetHeight;
+      if(!w || !h) return;
+      const ratio=chart.options.devicePixelRatio;
+      chart.options.devicePixelRatio=2; chart.resize(); chart.update('none'); chart.$drawParetoFrontOverlay?.();
       const out=document.createElement('canvas'); out.width=canvas.width; out.height=canvas.height;
       const ctx=out.getContext('2d'); ctx.drawImage(canvas,0,0);
       const overlay=box.querySelector('.pareto-overlay-canvas');
       if(overlay && overlay.width) ctx.drawImage(overlay,0,0,out.width,out.height);
-      const img=new Image(); img.className='print-chart'+(round?' round':''); img.alt=''; img.src=out.toDataURL('image/png');
-      boxStyle===null?box.removeAttribute('style'):box.setAttribute('style',boxStyle);
-      canvasStyle===null?canvas.removeAttribute('style'):canvas.setAttribute('style',canvasStyle);
-      chart.options.devicePixelRatio=ratio; chart.options.maintainAspectRatio=keep;
-      chart.resize(); chart.update('none'); chart.$drawParetoFrontOverlay?.();
+      const img=new Image(); img.className='print-chart'; img.alt=''; img.src=out.toDataURL('image/png');
+      chart.options.devicePixelRatio=ratio; chart.resize(); chart.update('none'); chart.$drawParetoFrontOverlay?.();
       box.appendChild(img); box.classList.add('has-print-chart');
+      if(!isSummary){
+        // The boxes have fixed inline heights, so override them with the screen size.
+        box.dataset.screenStyle=box.getAttribute('style')||'';
+        const set=(k,v)=>box.style.setProperty(k,v,'important');
+        set('width',w+'px'); set('max-width','100%'); set('height','auto'); set('min-height','0'); set('max-height','none');
+        set('flex','0 1 auto'); set('margin-left','auto'); set('margin-right','auto');
+      }
     });
   }
   const summaryPDF=window.exportSummaryPDF, modulePDF=window.exportModuleReportWithGraph;
@@ -7447,7 +7455,7 @@ function calibEntries(rec){
   };
   window.exportModuleReportWithGraph=function(mod){ prepare(document.getElementById('module-'+mod)); return modulePDF.apply(this,arguments); };
   // Also covers Ctrl+P.
-  window.addEventListener('beforeprint',()=>{ if(document.querySelector('.print-chart')) return;
+  window.addEventListener('beforeprint',()=>{ if(document.querySelector('.print-chart')||document.documentElement.classList.contains('pdf-onepage')) return;
     const section=document.querySelector('#app-content main>section:not(.hidden)');
     section?.id==='module-summary' ? onePage(section) : prepare(section); });
   window.addEventListener('afterprint',clear);
