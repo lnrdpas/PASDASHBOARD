@@ -4867,18 +4867,63 @@ function calcCalib(list, dateType='all', dateValue='') {
                                 <button type="button" onclick="deleteEquipment(${first.id})" class="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 text-[9px] font-bold">Delete</button>
                             </div>
                         </div>
-                        <div class="flex flex-wrap gap-1.5 mt-3">
-                            ${instrumentCodes.map(c => `<span class="px-2 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-300 text-[9px] font-bold">${escapeHtml(c)}</span>`).join('')}
+                        <div class="mt-3 rounded-xl border border-slate-700/60 overflow-hidden">
+                            <div class="px-3 py-2 bg-slate-950/60 flex items-center justify-between">
+                                <span class="text-[9px] uppercase tracking-wider font-black text-slate-400">Instrument folder · Equipment codes</span>
+                                <span class="text-[9px] text-slate-500">${instrumentCodes.length} code${instrumentCodes.length===1?'':'s'}</span>
+                            </div>
+                            <div class="divide-y divide-slate-700/50">
+                                ${group.map(eq => `<div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-900/40">
+                                    <div class="flex items-center gap-2 min-w-0"><i class="fa-solid fa-file-lines text-blue-400 text-[10px]"></i><span class="text-[10px] font-black text-blue-200">${escapeHtml(eq.code || '-')}</span><span class="text-[9px] text-slate-500">${escapeHtml(eq.area || eq.section || first.area || '-')}</span></div>
+                                    <div class="flex items-center gap-1.5"><button type="button" onclick="editEquipment(${JSON.stringify(String(eq.id))})" class="px-2 py-1 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-300 text-[9px] font-bold">Edit</button><button type="button" onclick="copyCalibrationDataToCode(${JSON.stringify(String(eq.id))})" class="px-2 py-1 rounded-md bg-violet-500/10 border border-violet-500/20 text-violet-300 text-[9px] font-bold"><i class="fa-regular fa-copy mr-1"></i>Copy data to code</button></div>
+                                </div>`).join('')}
+                            </div>
                         </div>
                     </div>
-                    <div class="p-4 space-y-3">
-                        <div class="text-[9px] uppercase tracking-wider font-black text-slate-500">Calibration Records</div>
-                        ${inlineCycleSections || '<div class="text-center py-5 text-slate-500 text-xs">No calibration records found.</div>'}
-                    </div>`;
+                    <details class="border-t border-slate-700/50" open>
+                        <summary class="cursor-pointer list-none px-4 py-3 bg-slate-950/40 flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider font-black text-slate-300"><i class="fa-solid fa-folder-open text-amber-400 mr-2"></i>Calibration records & history</span><span class="text-[9px] text-slate-500">Click to collapse / expand</span></summary>
+                        <div class="p-4 space-y-3">
+                            ${inlineCycleSections || '<div class="text-center py-5 text-slate-500 text-xs">No calibration records found.</div>'}
+                        </div>
+                    </details>`;
                 cards.appendChild(card);
             });
         }
 
+
+        // Copy a complete instrument calibration profile to another code in the same folder.
+        // Every copied cycle/occurrence receives fresh IDs to avoid linking two codes accidentally.
+        function copyCalibrationDataToCode(sourceId) {
+            if (!isAdminUser()) return;
+            const source = equipmentList.find(x => String(x.id) === String(sourceId));
+            if (!source) return;
+            const siblings = equipmentList.filter(x => normalizePlant(x.plant) === normalizePlant(source.plant) && String(x.type || '').trim().toLowerCase() === String(source.type || '').trim().toLowerCase() && String(x.code || '').trim().toLowerCase() !== String(source.code || '').trim().toLowerCase());
+            if (!siblings.length) return alert('There are no other equipment codes in this instrument folder. Add another code first.');
+            const choices = siblings.map(x => String(x.code || '')).join(', ');
+            const targetCode = prompt(`Copy all calibration data FROM ${source.code} TO which code?\nAvailable codes: ${choices}`);
+            if (!targetCode) return;
+            const target = siblings.find(x => String(x.code || '').trim().toLowerCase() === targetCode.trim().toLowerCase());
+            if (!target) return alert('Target code not found in this instrument folder.');
+            if (!confirm(`Replace the calibration data currently saved under ${target.code} with a copy from ${source.code}?\n\nThis copies PR, PO, schedule dates, calibration dates, calibration type, and calibrated-by details.`)) return;
+            const copiedCycles = normalizeSharedCalibrationCycles(source).map(cycle => ({
+                ...JSON.parse(JSON.stringify(cycle)),
+                id: 'cy_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8),
+                codes: [target.code],
+                external: (cycle.external || []).map(entry => ({...JSON.parse(JSON.stringify(entry)), id:'ent_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,9), codes:[target.code]})),
+                internal: (cycle.internal || []).map(entry => ({...JSON.parse(JSON.stringify(entry)), id:'ent_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,9), codes:[target.code]}))
+            }));
+            target.plant = source.plant; target.type = source.type; target.area = source.area || source.section || '';
+            target.pr = source.pr || ''; target.po = source.po || '';
+            target.calibrationCycles = copiedCycles;
+            target.externalCalibrations = flattenSharedCalibrationCycles(copiedCycles, 'external');
+            target.internalCalibrations = flattenSharedCalibrationCycles(copiedCycles, 'internal');
+            const latestExt = latestCalibrationCycle(target.externalCalibrations), latestInt = latestCalibrationCycle(target.internalCalibrations);
+            target.extSched = latestExt.sched || ''; target.extCalib = latestExt.calib || ''; target.extBy = latestExt.by || '';
+            target.intSched = latestInt.sched || ''; target.intCalib = latestInt.calib || ''; target.intBy = latestInt.by || '';
+            target.calibrationHistory = Array.isArray(source.calibrationHistory) ? JSON.parse(JSON.stringify(source.calibrationHistory)).map(h => ({...h, id:undefined, copiedFrom:source.code})) : [];
+            saveStorage(); renderCalibModule(); renderSummaryModule(); renderCalendarModule();
+            alert(`Calibration data copied from ${source.code} to ${target.code}. You can now edit the target code independently.`);
+        }
 
         function renderCalibrationMonthMatrix(records) {
             const host = document.getElementById('calib-month-matrix');
