@@ -1316,7 +1316,7 @@ window.addEventListener("cloudsync:status", (event) => {
                             <i class="fa-solid fa-file-pdf"></i> PDF Calibration Report
                         </button>
                         <button onclick="openEquipModal()" class="admin-only bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-lg shadow-blue-600/20">
-                            <i class="fa-solid fa-plus"></i> Add Entry
+                            <i class="fa-solid fa-folder-plus"></i> Add Instrument Folder
                         </button>
                     </div>
                 </div>
@@ -1439,7 +1439,7 @@ window.addEventListener("cloudsync:status", (event) => {
                         </div>
                         <div id="calib-month-matrix" class="overflow-x-auto"></div>
                     </div>
-                    <div id="calib-table-body" class="space-y-3"></div>
+                    <div id="calib-table-body" class="hidden"></div>
                 </div>
             </section>
 
@@ -4747,239 +4747,8 @@ function calcCalib(list, dateType='all', dateValue='') {
 
             const cards = document.getElementById("calib-table-body");
             cards.innerHTML = "";
+            cards.innerHTML = "";
             renderCalibrationMonthMatrix(filtered);
-
-            if (cardGroups.size === 0) {
-                cards.innerHTML = `<div class="text-center py-10 text-slate-500 italic border border-slate-700/50 rounded-2xl bg-slate-900/40">No equipment entries found matching criteria.</div>`;
-                return;
-            }
-
-            const badge = (status) => {
-                const cls = {
-                    DONE:'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-                    'OVERDUE, DONE':'bg-orange-500/10 text-orange-400 border-orange-500/20',
-                    OVERDUE:'bg-red-500/10 text-red-400 border-red-500/20',
-                    PENDING:'bg-amber-500/10 text-amber-400 border-amber-500/20',
-                    STSOK:'bg-blue-500/10 text-blue-400 border-blue-500/20',
-                    NA:'bg-slate-700/40 text-slate-400 border-slate-700/60',
-                    'NO CALIB SCHED':'bg-slate-700/40 text-slate-400 border-slate-700/60'
-                }[status] || 'bg-slate-700/40 text-slate-300 border-slate-600/60';
-                return `<span class="inline-flex px-2 py-1 rounded border text-[8px] font-black ${cls}">${escapeHtml(status)}</span>`;
-            };
-
-            cardGroups.forEach(group => {
-                const first = group[0];
-                const card = document.createElement('div');
-                card.className = 'rounded-2xl border border-slate-700/60 bg-slate-900/65 overflow-hidden shadow-sm';
-
-                // One saved card = Instrument Type + all Equipment Codes.
-                // Calibration occurrences are displayed directly inside this same card;
-                // there is no separate History button/modal.
-                const instrumentCodes = [...new Set(group.map(eq => String(eq.code || '').trim()).filter(Boolean))];
-                const occurrenceMap = new Map();
-                const mergedCycles = collectGroupCalibrationCycles(group);
-                mergedCycles.forEach((cycle, cycleIndex) => {
-                    const cycleId = cycleHistoryKey(cycle, cycleIndex);
-                    ['external','internal'].forEach(type => {
-                        (Array.isArray(cycle[type]) ? cycle[type] : []).forEach((entry, entryIndex) => {
-                            const entryId = String(entry.id || `${type}-${entryIndex}-${entry.sched || ''}-${entry.calib || ''}`);
-                            const key = `${cycleId}||${type}||${entryId}`;
-                            occurrenceMap.set(key, {
-                                cycleId, cycle: cycleIndex + 1, type, entry, entryIndex,
-                                recordIds: group.filter(r => {
-                                    const rc = String(r.code || '').trim().toLowerCase();
-                                    const assigned = Array.isArray(entry.codes) ? entry.codes.map(x => String(x || '').trim().toLowerCase()) : [];
-                                    return !assigned.length || assigned.includes(rc);
-                                }).map(r => r.id),
-                                codes: Array.isArray(entry.codes) && entry.codes.length
-                                    ? entry.codes.filter(c => group.some(r => String(r.code || '').trim().toLowerCase() === String(c).trim().toLowerCase()))
-                                    : instrumentCodes
-                            });
-                        });
-                    });
-                });
-
-                const inlineOccurrences = [...occurrenceMap.values()].sort((a,b) =>
-                    a.cycle - b.cycle || (a.type === 'external' ? -1 : 1) ||
-                    String(a.entry?.sched || a.entry?.calib || '').localeCompare(String(b.entry?.sched || b.entry?.calib || ''))
-                );
-                const inlineCycleMap = new Map();
-                inlineOccurrences.forEach(item => {
-                    if (!inlineCycleMap.has(item.cycle)) inlineCycleMap.set(item.cycle, []);
-                    inlineCycleMap.get(item.cycle).push(item);
-                });
-
-                const nextDueForInline = calib => {
-                    if (!calib) return '-';
-                    const d = new Date(calib + 'T00:00:00');
-                    if (isNaN(d)) return '-';
-                    d.setFullYear(d.getFullYear() + 1);
-                    return d.toISOString().slice(0,10);
-                };
-
-                const inlineCycleSections = [...inlineCycleMap.entries()].map(([cycleNo, occurrences]) => `
-                    <div class="rounded-xl border border-slate-700/60 bg-slate-950/30 overflow-hidden">
-                        <div class="px-3 py-2 bg-slate-950/60 border-b border-slate-700/50 flex items-center justify-between">
-                            <span class="text-xs font-black text-blue-300">Cycle ${cycleNo}</span>
-                            <span class="text-[9px] text-slate-500">${occurrences.length} occurrence${occurrences.length === 1 ? '' : 's'}</span>
-                        </div>
-                        <div class="p-2.5 space-y-2">
-                            ${occurrences.map(item => {
-                                const e = item.entry || {};
-                                const status = calibrationOccurrenceStatus({type:item.type, sched:e.sched || e.dateSched || '', calib:e.calib || e.dateCalib || ''});
-                                const ids = item.recordIds.map(x => String(x));
-                                const codes = Array.isArray(e.codes) && e.codes.length ? e.codes : (item.codes.length ? item.codes : instrumentCodes);
-                                const typeLabel = item.type === 'external' ? 'EXTERNAL CALIBRATION' : 'INTERNAL CALIBRATION';
-                                const typeCls = item.type === 'external' ? 'text-blue-300' : 'text-purple-300';
-                                return `<div class="rounded-lg border border-slate-700/60 bg-slate-900/45 p-2.5">
-                                    <div class="flex flex-wrap items-start justify-between gap-2">
-                                        <div class="min-w-0">
-                                            <div class="flex flex-wrap items-center gap-2">
-                                                <span class="text-[9px] uppercase tracking-wider font-black ${typeCls}">${typeLabel} · OCCURRENCE ${item.entryIndex + 1}</span>
-                                                ${badge(status)}
-                                            </div>
-                                            <div class="text-[10px] text-slate-300 mt-1"><span class="text-slate-500">Equipment Codes:</span> <strong>${codes.map(escapeHtml).join(', ') || '-'}</strong></div>
-                                        </div>
-                                    </div>
-                                    <div class="grid grid-cols-2 md:grid-cols-6 gap-2 mt-2 text-[9px]">
-                                        <div><span class="text-slate-500 block">Schedule</span><span class="text-slate-200">${escapeHtml(e.sched || e.dateSched || '-')}</span></div>
-                                        <div><span class="text-slate-500 block">Calibration</span><span class="text-slate-200">${escapeHtml(e.calib || e.dateCalib || '-')}</span></div>
-                                        <div><span class="text-slate-500 block">Calibrated By</span><span class="text-slate-200">${escapeHtml(e.by || '-')}</span></div>
-                                        <div><span class="text-slate-500 block">PR</span><span class="text-slate-200">${escapeHtml(e.pr || e.prNo || '-')}</span></div>
-                                        <div><span class="text-slate-500 block">PO</span><span class="text-slate-200">${escapeHtml(e.po || e.poNo || '-')}</span></div>
-                                    </div>
-                                </div>`;
-                            }).join('')}
-                        </div>
-                    </div>`).join('');
-
-                const overallStatuses = group.map(eq => getCalibStatus(eq));
-                const overallDisplay = overallStatuses.includes('OVERDUE') ? 'OVERDUE' : (overallStatuses.includes('PENDING') ? 'PENDING' : (overallStatuses.includes('STSOK') ? 'STSOK' : (overallStatuses.includes('OVERDUE, DONE') ? 'OVERDUE, DONE' : 'DONE')));
-
-                card.innerHTML = `
-                    <div class="p-4 border-b border-slate-700/50 bg-slate-900/80">
-                        <div class="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                                <div class="text-[9px] uppercase tracking-wider font-black text-slate-500">Instrument Type</div>
-                                <h3 class="text-base font-black text-white mt-1">${escapeHtml(first.type || '-')}</h3>
-                                <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(first.plant || '-')} · ${instrumentCodes.length} equipment code${instrumentCodes.length===1?'':'s'}</div>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                ${badge(overallDisplay)}
-                                <button type="button" onclick="editEquipment(${first.id})" class="px-2.5 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-300 text-[9px] font-bold">Edit</button>
-                                <button type="button" onclick="deleteEquipment(${first.id})" class="px-2.5 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 text-[9px] font-bold">Delete</button>
-                            </div>
-                        </div>
-                        <div class="mt-3 rounded-xl border border-slate-700/60 overflow-hidden">
-                            <div class="px-3 py-2 bg-slate-950/60 flex items-center justify-between">
-                                <span class="text-[9px] uppercase tracking-wider font-black text-slate-400">Instrument folder · Equipment codes</span>
-                                <span class="text-[9px] text-slate-500">${instrumentCodes.length} code${instrumentCodes.length===1?'':'s'}</span>
-                            </div>
-                            <div class="divide-y divide-slate-700/50">
-                                ${group.map(eq => `<div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-900/40">
-                                    <div class="flex items-center gap-2 min-w-0"><i class="fa-solid fa-file-lines text-blue-400 text-[10px]"></i><span class="text-[10px] font-black text-blue-200">${escapeHtml(eq.code || '-')}</span><span class="text-[9px] text-slate-500">${escapeHtml(eq.area || eq.section || first.area || '-')}</span></div>
-                                    <div class="flex items-center gap-1.5"><button type="button" onclick="editEquipment(${JSON.stringify(String(eq.id))})" class="px-2 py-1 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-300 text-[9px] font-bold">Edit</button><button type="button" onclick="copyCalibrationDataToCode(${JSON.stringify(String(eq.id))})" class="px-2 py-1 rounded-md bg-violet-500/10 border border-violet-500/20 text-violet-300 text-[9px] font-bold"><i class="fa-regular fa-copy mr-1"></i>Copy data to code</button></div>
-                                </div>`).join('')}
-                            </div>
-                        </div>
-                    </div>
-                    <details class="border-t border-slate-700/50" open>
-                        <summary class="cursor-pointer list-none px-4 py-3 bg-slate-950/40 flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider font-black text-slate-300"><i class="fa-solid fa-folder-open text-amber-400 mr-2"></i>Calibration records & history</span><span class="text-[9px] text-slate-500">Click to collapse / expand</span></summary>
-                        <div class="p-4 space-y-3">
-                            ${inlineCycleSections || '<div class="text-center py-5 text-slate-500 text-xs">No calibration records found.</div>'}
-                        </div>
-                    </details>`;
-                cards.appendChild(card);
-            });
-        }
-
-
-        // Copy a complete instrument calibration profile to another code in the same folder.
-        // Every copied cycle/occurrence receives fresh IDs to avoid linking two codes accidentally.
-        function copyCalibrationDataToCode(sourceId) {
-            if (!isAdminUser()) return;
-            const source = equipmentList.find(x => String(x.id) === String(sourceId));
-            if (!source) return;
-            const siblings = equipmentList.filter(x => normalizePlant(x.plant) === normalizePlant(source.plant) && String(x.type || '').trim().toLowerCase() === String(source.type || '').trim().toLowerCase() && String(x.code || '').trim().toLowerCase() !== String(source.code || '').trim().toLowerCase());
-            if (!siblings.length) return alert('There are no other equipment codes in this instrument folder. Add another code first.');
-            const choices = siblings.map(x => String(x.code || '')).join(', ');
-            const targetCode = prompt(`Copy all calibration data FROM ${source.code} TO which code?\nAvailable codes: ${choices}`);
-            if (!targetCode) return;
-            const target = siblings.find(x => String(x.code || '').trim().toLowerCase() === targetCode.trim().toLowerCase());
-            if (!target) return alert('Target code not found in this instrument folder.');
-            if (!confirm(`Replace the calibration data currently saved under ${target.code} with a copy from ${source.code}?\n\nThis copies PR, PO, schedule dates, calibration dates, calibration type, and calibrated-by details.`)) return;
-            const copiedCycles = normalizeSharedCalibrationCycles(source).map(cycle => ({
-                ...JSON.parse(JSON.stringify(cycle)),
-                id: 'cy_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8),
-                codes: [target.code],
-                external: (cycle.external || []).map(entry => ({...JSON.parse(JSON.stringify(entry)), id:'ent_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,9), codes:[target.code]})),
-                internal: (cycle.internal || []).map(entry => ({...JSON.parse(JSON.stringify(entry)), id:'ent_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,9), codes:[target.code]}))
-            }));
-            target.plant = source.plant; target.type = source.type; target.area = source.area || source.section || '';
-            target.pr = source.pr || ''; target.po = source.po || '';
-            target.calibrationCycles = copiedCycles;
-            target.externalCalibrations = flattenSharedCalibrationCycles(copiedCycles, 'external');
-            target.internalCalibrations = flattenSharedCalibrationCycles(copiedCycles, 'internal');
-            const latestExt = latestCalibrationCycle(target.externalCalibrations), latestInt = latestCalibrationCycle(target.internalCalibrations);
-            target.extSched = latestExt.sched || ''; target.extCalib = latestExt.calib || ''; target.extBy = latestExt.by || '';
-            target.intSched = latestInt.sched || ''; target.intCalib = latestInt.calib || ''; target.intBy = latestInt.by || '';
-            target.calibrationHistory = Array.isArray(source.calibrationHistory) ? JSON.parse(JSON.stringify(source.calibrationHistory)).map(h => ({...h, id:undefined, copiedFrom:source.code})) : [];
-            saveStorage(); renderCalibModule(); renderSummaryModule(); renderCalendarModule();
-            alert(`Calibration data copied from ${source.code} to ${target.code}. You can now edit the target code independently.`);
-        }
-
-        function openNewCalibrationMonthEditor(recordId, year, month) {
-            if (!isAdminUser()) return;
-            const record = equipmentList.find(x => String(x.id) === String(recordId));
-            if (!record) return;
-            const cycles = normalizeSharedCalibrationCycles(record);
-            const cycle = {id:'cy_new_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,7), pr:'', po:'', codes:[record.code], external:[], internal:[]};
-            cycles.push(cycle);
-            record.calibrationCycles = cycles;
-            const type = 'external';
-            calibrationOccurrenceEditState = {ids:[String(record.id)], cycleId:cycle.id, type, entryIndex:0, entryId:'', isNew:true};
-            const typeSelect = document.getElementById('cal-edit-type');
-            if (typeSelect) {
-                typeSelect.innerHTML = document.getElementById('eq-shared-type')?.innerHTML || '';
-                typeSelect.value = record.type || '';
-            }
-            document.getElementById('cal-edit-plant').value = record.plant || 'Plant 1';
-            document.getElementById('cal-edit-calibration-type').value = 'external';
-            document.getElementById('cal-edit-pr').value = '';
-            document.getElementById('cal-edit-po').value = '';
-            document.getElementById('cal-edit-sched').value = `${year}-${String(month).padStart(2,'0')}-01`;
-            document.getElementById('cal-edit-calib').value = '';
-            document.getElementById('cal-edit-by').value = '';
-            document.getElementById('cal-edit-kind').textContent = 'NEW CALIBRATION ENTRY';
-            document.getElementById('cal-edit-kind').className = 'text-[9px] font-black uppercase tracking-wider text-blue-300';
-            document.getElementById('cal-edit-cycle').textContent = `New entry · ${record.code}`;
-            calibrationOccurrenceEditState.removedIds = [];
-            document.getElementById('cal-edit-codes').innerHTML = `<div class="cal-edit-code-row rounded-xl border border-slate-700/70 p-2" data-record-id="${escapeAttr(record.id)}"><label class="block text-slate-400 text-[9px] mb-1">Equipment Code</label><div class="flex gap-2 items-center"><input type="text" data-record-id="${escapeAttr(record.id)}" value="${escapeAttr(record.code || '')}" required class="cal-edit-code min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"></div></div>`;
-            document.getElementById('modal-calibration-occurrence-edit').classList.remove('hidden');
-        }
-
-        function addInstrumentCodeToFolder(sourceId) {
-            if (!isAdminUser()) return;
-            const source = equipmentList.find(x => String(x.id) === String(sourceId));
-            if (!source) return;
-            const code = prompt(`Enter the new equipment code for ${source.type || 'this instrument'}:`);
-            if (!code || !code.trim()) return;
-            const clean = code.trim();
-            const duplicate = equipmentList.some(x => normalizePlant(x.plant) === normalizePlant(source.plant) && String(x.type||'').trim().toLowerCase() === String(source.type||'').trim().toLowerCase() && String(x.code||'').trim().toLowerCase() === clean.toLowerCase());
-            if (duplicate) return alert('That equipment code already exists in this instrument folder.');
-            const clone = JSON.parse(JSON.stringify(source));
-            clone.id = 'eq_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8);
-            clone.code = clean;
-            clone.area = source.area || source.section || '';
-            clone.pr = ''; clone.po = '';
-            clone.calibrationCycles = [];
-            clone.externalCalibrations = []; clone.internalCalibrations = [];
-            clone.extSched=''; clone.extCalib=''; clone.extBy=''; clone.intSched=''; clone.intCalib=''; clone.intBy='';
-            clone.calibrationHistory = [];
-            equipmentList.push(clone);
-            saveStorage(); renderCalibModule(); renderSummaryModule(); renderCalendarModule();
-            const folder = [...document.querySelectorAll('#calib-month-matrix details')].find(d => d.querySelector('summary')?.textContent.includes(source.type || ''));
-            if (folder) folder.open = true;
         }
 
         function renderCalibrationMonthMatrix(records) {
@@ -5396,7 +5165,7 @@ function calcCalib(list, dateType='all', dateValue='') {
         function openEquipModal() {
             if (!isAdminUser()) return;
             document.getElementById("eq-id").value = "";
-            document.getElementById("modal-equip-title").innerText = "Add Calibration Entries";
+            document.getElementById("modal-equip-title").innerText = "Add Instrument Folder";
             clearEquipmentSharedFields();
             const container = document.getElementById("calibration-groups-container");
             container.innerHTML = "";
