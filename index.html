@@ -1887,6 +1887,9 @@ window.addEventListener("cloudsync:status", (event) => {
                     <div><label class="block text-slate-300 font-semibold mb-1">PR No.</label><input id="cal-edit-pr" type="text" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"></div>
                     <div><label class="block text-slate-300 font-semibold mb-1">PO No.</label><input id="cal-edit-po" type="text" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"></div>
                 </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><label class="block text-slate-300 font-semibold mb-1">Calibration Method *</label><select id="cal-edit-calibration-type" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"><option value="external">External</option><option value="internal">Internal</option></select></div>
+                </div>
                 <div class="bg-slate-950/40 border border-slate-700/50 rounded-xl p-3 space-y-3">
                     <div class="flex items-center gap-2"><span id="cal-edit-kind" class="text-[9px] font-black uppercase tracking-wider text-blue-300">EXTERNAL CALIBRATION</span><span id="cal-edit-cycle" class="text-[9px] text-slate-500"></span></div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4925,6 +4928,60 @@ function calcCalib(list, dateType='all', dateValue='') {
             alert(`Calibration data copied from ${source.code} to ${target.code}. You can now edit the target code independently.`);
         }
 
+        function openNewCalibrationMonthEditor(recordId, year, month) {
+            if (!isAdminUser()) return;
+            const record = equipmentList.find(x => String(x.id) === String(recordId));
+            if (!record) return;
+            const cycles = normalizeSharedCalibrationCycles(record);
+            const cycle = {id:'cy_new_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,7), pr:'', po:'', codes:[record.code], external:[], internal:[]};
+            cycles.push(cycle);
+            record.calibrationCycles = cycles;
+            const type = 'external';
+            calibrationOccurrenceEditState = {ids:[String(record.id)], cycleId:cycle.id, type, entryIndex:0, entryId:'', isNew:true};
+            const typeSelect = document.getElementById('cal-edit-type');
+            if (typeSelect) {
+                typeSelect.innerHTML = document.getElementById('eq-shared-type')?.innerHTML || '';
+                typeSelect.value = record.type || '';
+            }
+            document.getElementById('cal-edit-plant').value = record.plant || 'Plant 1';
+            document.getElementById('cal-edit-calibration-type').value = 'external';
+            document.getElementById('cal-edit-pr').value = '';
+            document.getElementById('cal-edit-po').value = '';
+            document.getElementById('cal-edit-sched').value = `${year}-${String(month).padStart(2,'0')}-01`;
+            document.getElementById('cal-edit-calib').value = '';
+            document.getElementById('cal-edit-by').value = '';
+            document.getElementById('cal-edit-kind').textContent = 'NEW CALIBRATION ENTRY';
+            document.getElementById('cal-edit-kind').className = 'text-[9px] font-black uppercase tracking-wider text-blue-300';
+            document.getElementById('cal-edit-cycle').textContent = `New entry · ${record.code}`;
+            calibrationOccurrenceEditState.removedIds = [];
+            document.getElementById('cal-edit-codes').innerHTML = `<div class="cal-edit-code-row rounded-xl border border-slate-700/70 p-2" data-record-id="${escapeAttr(record.id)}"><label class="block text-slate-400 text-[9px] mb-1">Equipment Code</label><div class="flex gap-2 items-center"><input type="text" data-record-id="${escapeAttr(record.id)}" value="${escapeAttr(record.code || '')}" required class="cal-edit-code min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"></div></div>`;
+            document.getElementById('modal-calibration-occurrence-edit').classList.remove('hidden');
+        }
+
+        function addInstrumentCodeToFolder(sourceId) {
+            if (!isAdminUser()) return;
+            const source = equipmentList.find(x => String(x.id) === String(sourceId));
+            if (!source) return;
+            const code = prompt(`Enter the new equipment code for ${source.type || 'this instrument'}:`);
+            if (!code || !code.trim()) return;
+            const clean = code.trim();
+            const duplicate = equipmentList.some(x => normalizePlant(x.plant) === normalizePlant(source.plant) && String(x.type||'').trim().toLowerCase() === String(source.type||'').trim().toLowerCase() && String(x.code||'').trim().toLowerCase() === clean.toLowerCase());
+            if (duplicate) return alert('That equipment code already exists in this instrument folder.');
+            const clone = JSON.parse(JSON.stringify(source));
+            clone.id = 'eq_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8);
+            clone.code = clean;
+            clone.area = source.area || source.section || '';
+            clone.pr = ''; clone.po = '';
+            clone.calibrationCycles = [];
+            clone.externalCalibrations = []; clone.internalCalibrations = [];
+            clone.extSched=''; clone.extCalib=''; clone.extBy=''; clone.intSched=''; clone.intCalib=''; clone.intBy='';
+            clone.calibrationHistory = [];
+            equipmentList.push(clone);
+            saveStorage(); renderCalibModule(); renderSummaryModule(); renderCalendarModule();
+            const folder = [...document.querySelectorAll('#calib-month-matrix details')].find(d => d.querySelector('summary')?.textContent.includes(source.type || ''));
+            if (folder) folder.open = true;
+        }
+
         function renderCalibrationMonthMatrix(records) {
             const host = document.getElementById('calib-month-matrix');
             const yearSelect = document.getElementById('calib-matrix-year');
@@ -4968,7 +5025,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                                 entries.push({cycleId:cycle.id, type, entryIndex, entry});
                             }))
                         );
-                        if (!entries.length) return `<td class="border border-slate-700/70 p-1 text-center text-slate-600">—</td>`;
+                        if (!entries.length) return `<td class="border border-slate-700/70 p-1 text-center"><button type="button" ${isAdminUser() ? `onclick="openNewCalibrationMonthEditor('${escapeAttr(record.id)}','${year}',${monthIndex+1})"` : 'disabled'} class="w-full rounded px-1 py-2 text-[9px] text-slate-500 ${isAdminUser()?'hover:bg-sky-500/10 hover:text-sky-300 cursor-pointer':'cursor-default'}" title="Add calibration entry for ${months[monthIndex]}">＋ Add</button></td>`;
                         return `<td class="border border-slate-700/70 p-1 align-middle"><div class="flex flex-col gap-1">${entries.map(item => {
                             const status = getSubCalibStatus(item.entry.sched || item.entry.dateSched || '', item.entry.calib || item.entry.dateCalib || '');
                             const done = status === 'DONE' || status === 'OVERDUE, DONE';
@@ -5006,7 +5063,8 @@ function calcCalib(list, dateType='all', dateValue='') {
                                 </tr></thead><tbody>${rows}</tbody>
                             </table>
                         </div>
-                        <p class="text-[9px] text-slate-500 mt-2">Select a month entry to edit its PR, PO, schedule date, calibration date and calibrated-by details. Copy details duplicates the selected code's calibration profile into another code in this folder.</p>
+                        ${isAdminUser() ? `<div class="flex justify-start mt-3"><button type="button" onclick="addInstrumentCodeToFolder('${escapeAttr(first.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold"><i class="fa-solid fa-plus mr-1"></i> Add Code Below Last Code</button></div>` : ''}
+                        <p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit that code's calibration details. Copy Details transfers this code's complete calibration profile to another code in this folder.</p>
                     </div>
                 </details>`;
             }).join('');
@@ -5740,6 +5798,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 typeSelect.value = source.type || '';
             }
             document.getElementById('cal-edit-plant').value = source.plant || 'Plant 1';
+            document.getElementById('cal-edit-calibration-type').value = type;
             document.getElementById('cal-edit-pr').value = entry.pr || '';
             document.getElementById('cal-edit-po').value = entry.po || '';
             document.getElementById('cal-edit-sched').value = entry.sched || '';
@@ -5792,6 +5851,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             const st = calibrationOccurrenceEditState;
             const type = st.type;
             const newType = document.getElementById('cal-edit-type').value;
+            const newCalibrationType = document.getElementById('cal-edit-calibration-type').value;
             const plant = document.getElementById('cal-edit-plant').value;
             const pr = document.getElementById('cal-edit-pr').value.trim();
             const po = document.getElementById('cal-edit-po').value.trim();
@@ -5824,14 +5884,18 @@ function calcCalib(list, dateType='all', dateValue='') {
                 const resolvedIndex = oldEntries.findIndex(e => String(e.id || '') === String(st.entryId));
                 const targetIndex = resolvedIndex >= 0 ? resolvedIndex : st.entryIndex;
                 const oldEntry = oldEntries[targetIndex];
-                if (!oldEntry) return;
-                const preservedId = oldEntry.id || st.entryId || ('ce_' + Date.now().toString(36));
-                const updated = { id: preservedId, sched, calib, by, pr, po };
-                if (newType === type) {
-                    cycle[type] = oldEntries.map((e,i) => i === targetIndex ? updated : e);
-                } else {
-                    cycle[type] = oldEntries.filter((e,i) => i !== targetIndex);
+                const preservedId = (oldEntry && oldEntry.id) || st.entryId || ('ce_' + Date.now().toString(36));
+                const updated = { id: preservedId, sched, calib, by, pr, po, codes:[editedCode] };
+                if (st.isNew) {
                     cycle[newType] = [...(Array.isArray(cycle[newType]) ? cycle[newType] : []), updated];
+                } else {
+                    if (!oldEntry) return;
+                    if (newType === type) {
+                        cycle[type] = oldEntries.map((e,i) => i === targetIndex ? updated : e);
+                    } else {
+                        cycle[type] = oldEntries.filter((e,i) => i !== targetIndex);
+                        cycle[newType] = [...(Array.isArray(cycle[newType]) ? cycle[newType] : []), updated];
+                    }
                 }
                 cycle.codes = [editedCode];
                 record.plant = plant;
