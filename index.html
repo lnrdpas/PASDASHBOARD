@@ -1072,6 +1072,50 @@ body{background:#0b1120!important}
   .chart-box-container,.chart-box-container canvas{height:300px!important;min-height:300px!important;max-height:300px!important}
 }
 </style>
+<style id="fit-screen">
+.view-switch{display:flex;gap:.25rem;background:#0b1120;border-radius:.75rem;padding:.25rem}
+.view-switch button{flex:1;border-radius:.55rem;padding:.45rem .6rem;font-size:.72rem;font-weight:700;color:#94a3b8;white-space:nowrap}
+.view-switch button.on{background:#2563eb;color:#fff}
+@media screen{
+  #app-content:not(.report-view) .report-box{display:none}
+  #app-content.report-view main>section>:not(.report-box):not(:first-child){display:none!important}
+  #app-content.report-view #module-calendar>:first-child>:not(:first-child){display:none!important}
+}
+@media screen and (min-width:1100px){ #app-content>header{width:225px} }
+#cloud-sync-status{position:fixed;right:8px;bottom:2px;z-index:60;pointer-events:none}
+#app-content main>section{margin:0!important}
+/* one-screen layout for wide screens */
+@media screen and (min-width:1280px) and (min-height:720px){
+  #app-content main{max-width:none;padding:.75rem}
+  #app-content:not(.report-view) #module-summary:not(.hidden){display:grid;height:calc(100vh - 1.5rem);gap:.6rem;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.7fr);grid-template-rows:auto auto minmax(0,1.15fr) minmax(0,1fr)}
+  #app-content:not(.report-view) #module-summary>*{margin:0!important;min-width:0;min-height:0}
+  #module-summary>:nth-child(1),#module-summary>:nth-child(2),#module-summary>#exec-charts{grid-column:1/-1}
+  #module-summary>:nth-child(1){padding:.5rem 1rem!important}
+  #module-summary>:nth-child(2)>div{padding:.45rem .8rem}
+  #module-summary h3[id^="summary-"]{font-size:1.5rem}
+  #module-summary>:nth-child(2) p{margin:0}
+  #app-content:not(.report-view) #exec-charts{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.7fr);grid-template-rows:minmax(0,1fr);gap:.6rem}
+  #exec-charts>div:last-child{grid-column:auto}
+  #exec-charts>div{min-height:0;min-width:0;justify-content:flex-start;padding:.6rem}
+  #module-summary .chart-box-container{flex:1 1 0;position:relative;height:auto!important;min-height:0!important;max-height:none!important}
+  #module-summary .chart-box-container canvas:not(.pareto-overlay-canvas){position:absolute!important;inset:0;width:100%!important;height:100%!important;min-height:0!important;max-height:none!important}
+  /* bottom row: the three data panels, each scrolls inside its own card */
+  #module-summary>:nth-child(4){display:contents}
+  #module-summary>:nth-child(4)>div,#module-summary>:nth-child(5){min-height:0;overflow:auto!important;margin:0}
+  #module-summary>:nth-child(5) .grid>div{padding:.3rem .6rem}
+  #module-summary>:nth-child(5) .grid p{margin:0;font-size:.95rem}
+  #module-summary>:nth-child(5) .grid p:last-child{display:none}
+  #module-summary>:nth-child(5) th,#module-summary>:nth-child(5) td{padding:.25rem .5rem}
+  /* other pages: tighter, so more data is visible at once */
+  #module-calibration .lg\:grid-cols-8{grid-template-columns:repeat(8,minmax(0,1fr))}
+  #module-calibration .lg\:grid-cols-8>div{padding:.6rem}
+  #module-calibration .chart-box-container,#module-calibration .chart-box-container canvas{width:110px!important;height:110px!important;min-height:110px!important;max-height:110px!important}
+  #module-uptime .chart-box-container,#module-uptime #chart-downtime-pareto{height:340px!important;min-height:340px!important;max-height:340px!important}
+  #module-projects .chart-box-container,#module-projects .chart-box-container canvas{height:260px!important;min-height:260px!important;max-height:260px!important}
+  #calendar-days-grid>div{min-height:max(64px,calc((100vh - 235px)/6))}
+}
+</style>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col transition-colors duration-200">
 
@@ -4591,7 +4635,7 @@ body{background:#0b1120!important}
             if(!p.length && !c.length){
                 chartSummaryPareto=new Chart(paretoCanvas.getContext('2d'),{type:'bar',data:{labels:['No downtime data'],datasets:[{label:'Downtime (hrs)',data:[0],backgroundColor:'#475569',borderRadius:5,maxBarThickness:30}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{enabled:false}},scales:{x:{ticks:{color:'#94a3b8'}},y:{beginAtZero:true,ticks:{color:'#94a3b8'}}}}});
             } else {
-            chartSummaryPareto=new Chart(paretoCanvas.getContext('2d'),{type:'bar',data:{labels,datasets:ds},plugins:[],options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,bottom:105,left:4,right:4}},plugins:{legend:{position:'top',labels:{boxWidth:11,padding:8,font:{size:10},color:'#cbd5e1'}},tooltip:{callbacks:{title:items=>{const i=items[0]?.dataIndex??0;const a=p[i]||{};const b=c[i]||{};return isCompare?`${a.equipment||'—'} — ${a.equipmentCategory||'—'}  |  vs ${b.equipment||'—'} — ${b.equipmentCategory||'—'}`:`${a.equipment||'—'} — ${a.equipmentCategory||'—'}`},label:ctx=>ctx.dataset.type==='line'?`Cumulative: ${Number(ctx.raw||0).toFixed(1)}%`:`${ctx.dataset.label}: ${Number(ctx.raw||0).toFixed(1)} hrs`,afterBody:items=>{const i=items[0]?.dataIndex??0;const a=p[i]||{},b=c[i]||{};return [`Primary failure: ${a.category||'—'}`,isCompare?`Comparison failure: ${b.category||'—'}`:''];}}}},scales:{x:{ticks:{display:false},grid:{display:false}},y:{beginAtZero:true,ticks:{color:'#94a3b8',font:{size:9}},grid:{color:'rgba(51,65,85,.35)'}},y1:{beginAtZero:true,min:0,max:100,position:'right',ticks:{color:'#22d3ee',font:{size:9},callback:v=>v+'%'},grid:{drawOnChartArea:false}}}}});
+            chartSummaryPareto=new Chart(paretoCanvas.getContext('2d'),{type:'bar',data:{labels,datasets:ds},plugins:[],options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,bottom:85,left:4,right:4}},plugins:{legend:{position:'top',labels:{boxWidth:11,padding:8,font:{size:10},color:'#cbd5e1'}},tooltip:{callbacks:{title:items=>{const i=items[0]?.dataIndex??0;const a=p[i]||{};const b=c[i]||{};return isCompare?`${a.equipment||'—'} — ${a.equipmentCategory||'—'}  |  vs ${b.equipment||'—'} — ${b.equipmentCategory||'—'}`:`${a.equipment||'—'} — ${a.equipmentCategory||'—'}`},label:ctx=>ctx.dataset.type==='line'?`Cumulative: ${Number(ctx.raw||0).toFixed(1)}%`:`${ctx.dataset.label}: ${Number(ctx.raw||0).toFixed(1)} hrs`,afterBody:items=>{const i=items[0]?.dataIndex??0;const a=p[i]||{},b=c[i]||{};return [`Primary failure: ${a.category||'—'}`,isCompare?`Comparison failure: ${b.category||'—'}`:''];}}}},scales:{x:{ticks:{display:false},grid:{display:false}},y:{beginAtZero:true,ticks:{color:'#94a3b8',font:{size:9}},grid:{color:'rgba(51,65,85,.35)'}},y1:{beginAtZero:true,min:0,max:100,position:'right',ticks:{color:'#22d3ee',font:{size:9},callback:v=>v+'%'},grid:{drawOnChartArea:false}}}}});
             chartSummaryPareto.$paretoEquipmentIndication = {primary:p, compareRows:c, compare:isCompare, primaryIndex:0, compareIndex:1};
             chartSummaryPareto.update('none');
             attachParetoFrontOverlay(chartSummaryPareto, paretoCanvas);
@@ -7089,6 +7133,25 @@ function calibEntries(rec){
       return result;
     };
   });
+})();
+</script>
+
+<script>
+/* Dashboard / Report Summary view switch in the menu. */
+(function(){
+  const app=document.getElementById('app-content'), nav=app.querySelector('header nav');
+  const box=document.createElement('div'); box.className='view-switch';
+  box.innerHTML='<button type="button" class="on">Dashboard</button><button type="button">Report Summary</button>';
+  const [dash,report]=box.children;
+  const show=isReport=>{
+    app.classList.toggle('report-view',isReport);
+    dash.classList.toggle('on',!isReport); report.classList.toggle('on',isReport);
+    window.scrollTo(0,0); window.dispatchEvent(new Event('resize'));
+  };
+  dash.onclick=()=>show(false); report.onclick=()=>show(true);
+  nav.after(box);
+  // A PDF must include the whole page, whichever view is open.
+  window.addEventListener('beforeprint',()=>window.dispatchEvent(new Event('resize')));
 })();
 </script>
 
