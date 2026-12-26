@@ -2060,6 +2060,7 @@ body{background:#0b1120!important}
                     </div>
                 </div>
                 <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" id="cal-edit-delete" onclick="pasDeleteEntry(this)" class="admin-only mr-auto px-4 py-2 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 font-bold">Delete entry</button>
                     <button type="button" onclick="closeCalibrationOccurrenceEditor()" class="px-4 py-2 rounded-xl bg-slate-700 text-slate-200">Cancel</button>
                     <button type="submit" class="admin-only px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold">Save Changes</button>
                 </div>
@@ -5760,6 +5761,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             document.getElementById('cal-edit-kind').className = `text-[9px] font-black uppercase tracking-wider ${type === 'external' ? 'text-blue-300' : 'text-purple-300'}`;
             document.getElementById('cal-edit-cycle').textContent = `Cycle ${cycles.findIndex(c => String(c.id) === String(cycleId)) + 1}`;
             calibrationOccurrenceEditState.removedIds = [];
+            pasResetDeleteButton(true);
             const codeBox = document.getElementById('cal-edit-codes');
             codeBox.innerHTML = records.map((r,i) => `<div class="cal-edit-code-row rounded-xl border border-slate-700/70 p-2" data-record-id="${escapeAttr(r.id)}"><label class="block text-slate-400 text-[9px] mb-1">Equipment Code ${i+1}</label><div class="flex gap-2 items-center"><input type="text" data-record-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code || '')}" required class="cal-edit-code min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"><button type="button" onclick="removeCalibrationEditCode('${escapeAttr(r.id)}')" class="shrink-0 px-2 py-2 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[10px] font-bold" title="Remove this equipment code">Remove</button></div></div>`).join('');
             document.getElementById('modal-calibration-occurrence-edit').classList.remove('hidden');
@@ -5789,6 +5791,45 @@ function calcCalib(list, dateType='all', dateValue='') {
                 const label = el.querySelector('label');
                 if (label) label.textContent = `Equipment Code ${i+1}`;
             });
+        }
+
+        function pasResetDeleteButton(show) {
+            const btn = document.getElementById('cal-edit-delete');
+            if (!btn) return;
+            clearTimeout(btn._t);
+            delete btn.dataset.armed;
+            btn.textContent = 'Delete entry';
+            btn.style.display = show ? '' : 'none';
+        }
+
+        function pasDeleteEntry(btn) {
+            const st = calibrationOccurrenceEditState;
+            if (!isAdminUser() || !st || st.isNew) return;
+            // Second click confirms; no pop-up.
+            if (!btn.dataset.armed) {
+                btn.dataset.armed = '1';
+                btn.textContent = 'Click again to delete';
+                btn._t = setTimeout(() => pasResetDeleteButton(true), 4000);
+                return;
+            }
+            st.ids.forEach(id => {
+                const record = equipmentList.find(item => String(item.id) === String(id));
+                if (!record) return;
+                const cycles = normalizeSharedCalibrationCycles(record);
+                const cycle = cycles.find(c => String(c.id) === String(st.cycleId));
+                if (!cycle || !cycle[st.type]?.[st.entryIndex]) return;
+                cycle[st.type].splice(st.entryIndex, 1);
+                record.calibrationCycles = cycles.filter(c => (c.external?.length || 0) + (c.internal?.length || 0));
+                record.externalCalibrations = flattenSharedCalibrationCycles(record.calibrationCycles, 'external');
+                record.internalCalibrations = flattenSharedCalibrationCycles(record.calibrationCycles, 'internal');
+                const le = latestCalibrationCycle(record.externalCalibrations), li = latestCalibrationCycle(record.internalCalibrations);
+                Object.assign(record, { extSched: le.sched||'', extCalib: le.calib||'', extBy: le.by||'', intSched: li.sched||'', intCalib: li.calib||'', intBy: li.by||'' });
+                // Old history copies must not bring the deleted entry back.
+                record.calibrationHistory = [];
+            });
+            closeCalibrationOccurrenceEditor();
+            saveStorage();
+            renderCalibModule(); renderSummaryModule(); renderCalendarModule();
         }
 
         function closeCalibrationOccurrenceEditor() {
@@ -7072,6 +7113,7 @@ function openNewCalibrationMonthEditor(recordId,year,month){
   const cycles=normalizeSharedCalibrationCycles(rec);
   const cycle={id:'cy_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),pr:'',po:'',codes:[rec.code],external:[],internal:[]};
   calibrationOccurrenceEditState={ids:[String(rec.id)],cycleId:cycle.id,type:'external',entryIndex:-1,entryId:'',isNew:true,removedIds:[]};
+  pasResetDeleteButton(false);
   const typeSelect=document.getElementById('cal-edit-type');
   if(typeSelect){typeSelect.innerHTML=document.getElementById('eq-shared-type')?.innerHTML||''; if(![...typeSelect.options].some(o=>o.value===rec.type))typeSelect.add(new Option(rec.type,rec.type));typeSelect.value=rec.type||'';}
   document.getElementById('cal-edit-plant').value=rec.plant||'Plant 1';
