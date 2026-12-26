@@ -622,7 +622,14 @@ window.CloudSync = (() => {
             if (catError) throw catError;
             (catRows || []).forEach(row => {
                 if (!remoteCats[row.category_type]) remoteCats[row.category_type] = [];
-                remoteCats[row.category_type].push(row.value);
+                // Folder rows are stored as JSON strings in category_records.
+                // Decode them before comparing/merging with the local folder objects.
+                if (row.category_type === "calibration_folders") {
+                    try { remoteCats[row.category_type].push(JSON.parse(row.value)); }
+                    catch (e) { console.warn("Skipping invalid cloud calibration folder row:", row.value); }
+                } else {
+                    remoteCats[row.category_type].push(row.value);
+                }
             });
             const mergedCats = {};
             for (const [type, key] of Object.entries(CATEGORIES)) {
@@ -6752,6 +6759,7 @@ function pasLoadFolders(){
     const raw=localStorage.getItem('suite_calibration_folders');
     PAS_CAL_FOLDERS=raw?JSON.parse(raw):[];
     if(!Array.isArray(PAS_CAL_FOLDERS)) PAS_CAL_FOLDERS=[];
+    PAS_CAL_FOLDERS=PAS_CAL_FOLDERS.filter(f=>f && typeof f==='object' && !Array.isArray(f) && f.id && f.name);
   } catch(e){ PAS_CAL_FOLDERS=[]; }
   // Migrate existing instrument records into folders once, preserving records.
   let migrated=false;
@@ -6847,7 +6855,7 @@ function renderCalibrationMonthMatrix(records){
   const year=yearSelect.value, months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
   const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
   host.innerHTML=folders.map(f=>{
-    const list=(records||[]).filter(r=>r.folderId===f.id).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
+    const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
     const rows=list.map((r,i)=>{
       const cells=months.map((m,mi)=>{
         const entries=[];
