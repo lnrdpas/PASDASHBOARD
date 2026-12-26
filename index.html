@@ -377,8 +377,31 @@ window.CloudSync = (() => {
         }
     }
 
+    // True while CloudSync itself writes, so those writes are not treated as user edits.
+    let internalWrite = false;
+
     function writeArray(key, value) {
-        localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value : []));
+        internalWrite = true;
+        try { localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value : [])); }
+        finally { internalWrite = false; }
+    }
+
+    // Folder rows are JSON text in the cloud. Also repairs rows encoded more than once.
+    function decodeFolder(value) {
+        let v = value;
+        for (let i = 0; i < 5 && typeof v === "string"; i++) {
+            try { v = JSON.parse(v); } catch (_) { return null; }
+        }
+        return v && typeof v === "object" && !Array.isArray(v) && v.id && v.name ? v : null;
+    }
+
+    function isDirty() {
+        return Object.keys(DATASETS).some(d => !sameJson(readArray(DATASETS[d].key), lastSynced[d])) ||
+            Object.entries(CATEGORIES).some(([type, key]) => !sameJson(readArray(key), lastSynced.categories[type] || []));
+    }
+
+    function canWrite() {
+        return typeof isAdminUser !== "function" || isAdminUser();
     }
 
     function rowId(value, index) {
@@ -454,7 +477,8 @@ window.CloudSync = (() => {
         (data || []).forEach(row => {
             if (!grouped[row.category_type]) grouped[row.category_type] = [];
             if (row.category_type === "calibration_folders") {
-                try { grouped[row.category_type].push(JSON.parse(row.value)); } catch (_) {}
+                const folder = decodeFolder(row.value);
+                if (folder) grouped[row.category_type].push(folder);
             } else {
                 grouped[row.category_type].push(row.value);
             }
@@ -464,6 +488,11 @@ window.CloudSync = (() => {
             if (Object.prototype.hasOwnProperty.call(grouped, type)) {
                 writeArray(key, grouped[type]);
                 lastSynced.categories[type] = JSON.parse(JSON.stringify(grouped[type]));
+            } else if (type === "calibration_folders" && (lastSynced.categories[type] || []).length &&
+                       sameJson(readArray(key), lastSynced.categories[type])) {
+                // All folders were deleted from another browser.
+                writeArray(key, []);
+                lastSynced.categories[type] = [];
             }
         });
     }
@@ -595,13 +624,14 @@ window.CloudSync = (() => {
     }
 
     async function push() {
-        if (!client || syncing || !ready) return { ok: false, skipped: true };
+        if (!client || syncing || !ready || !canWrite()) return { ok: false, skipped: true };
         const user = await requireSession();
         if (!user) return { ok: false, error: "Login required." };
 
         try {
             syncing = true;
             status("Syncing changes...", true);
+            const before = JSON.stringify(snapshot());
 
             // Re-read the cloud immediately before saving, then merge only
             // this browser's changes since its last cloud snapshot.
@@ -625,8 +655,9 @@ window.CloudSync = (() => {
                 // Folder rows are stored as JSON strings in category_records.
                 // Decode them before comparing/merging with the local folder objects.
                 if (row.category_type === "calibration_folders") {
-                    try { remoteCats[row.category_type].push(JSON.parse(row.value)); }
-                    catch (e) { console.warn("Skipping invalid cloud calibration folder row:", row.value); }
+                    const folder = decodeFolder(row.value);
+                    if (folder) remoteCats[row.category_type].push(folder);
+                    else console.warn("Skipping invalid cloud calibration folder row:", row.value);
                 } else {
                     remoteCats[row.category_type].push(row.value);
                 }
@@ -638,13 +669,23 @@ window.CloudSync = (() => {
                 const remoteValues = remoteCats[type] || [];
                 // Categories are small shared lists; if changed locally, keep
                 // the local list, otherwise use the current cloud list.
-                mergedCats[type] = sameJson(local, base) ? remoteValues : local;
+                // Folders have ids, so merge them one by one like records.
+                mergedCats[type] = type === "calibration_folders"
+                    ? mergeDataset(base, local, remoteValues)
+                    : (sameJson(local, base) ? remoteValues : local);
                 writeArray(key, mergedCats[type]);
             }
 
+            // Bring records merged from the cloud into memory before anything else
+            // can save the older in-memory copy over them.
+            const changedByMerge = before !== JSON.stringify(snapshot());
+            if (changedByMerge) reloadAndRender();
+
             for (const dataset of Object.keys(DATASETS)) {
-                await replaceDataset(dataset, readArray(DATASETS[dataset].key));
-                lastSynced[dataset] = JSON.parse(JSON.stringify(readArray(DATASETS[dataset].key)));
+                // Remember exactly what was sent; edits made meanwhile stay "unsaved".
+                const sent = JSON.parse(JSON.stringify(readArray(DATASETS[dataset].key)));
+                await replaceDataset(dataset, sent);
+                lastSynced[dataset] = sent;
             }
             await replaceCategories(mergedCats);
             lastSynced.categories = JSON.parse(JSON.stringify(mergedCats));
@@ -660,52 +701,40 @@ window.CloudSync = (() => {
         }
     }
 
+    function snapshot() {
+        return [...Object.values(DATASETS).map(x => x.key), ...Object.values(CATEGORIES)].map(readArray);
+    }
+
+    function reloadAndRender() {
+        if (typeof loadSavedStorage === "function") loadSavedStorage();
+        if (typeof renderSummaryModule === "function") {
+            renderSummaryModule();
+            renderCalibModule();
+            renderDowntimeModule();
+            renderCalendarModule();
+            renderProjectsModule();
+        }
+    }
+
     function schedulePush() {
-        if (!configured() || syncing || !ready) return;
+        if (!configured() || !ready) return;
         clearTimeout(timer);
-        timer = setTimeout(() => { push(); }, 900);
+        timer = setTimeout(() => {
+            timer = null;
+            // A sync is running: try again afterwards instead of dropping the change.
+            if (syncing) schedulePush(); else push();
+        }, 900);
     }
 
     async function refreshIfClean() {
         if (!configured() || syncing || !ready) return;
-        // Only pull automatically when this browser has no unsaved local edits.
-        // Do NOT redraw the whole dashboard when nothing changed remotely.
-        // Recreating Chart.js instances every 5 seconds causes visible chart
-        // animation/repetition and also collapses inline project timelines.
         try {
-            for (const dataset of Object.keys(DATASETS)) {
-                const local = readArray(DATASETS[dataset].key);
-                if (!sameJson(local, lastSynced[dataset])) return;
-            }
-            const before = {};
-            for (const dataset of Object.keys(DATASETS)) {
-                before[dataset] = JSON.stringify(readArray(DATASETS[dataset].key));
-            }
-            for (const [type, key] of Object.entries(CATEGORIES)) {
-                before[`cat:${type}`] = JSON.stringify(readArray(key));
-            }
-
+            // Never pull over unsaved edits (including folders). Retry the save.
+            if (canWrite() && isDirty()) { await push(); return; }
+            const before = JSON.stringify(snapshot());
             await pull();
-
-            let changed = false;
-            for (const dataset of Object.keys(DATASETS)) {
-                if (before[dataset] !== JSON.stringify(readArray(DATASETS[dataset].key))) { changed = true; break; }
-            }
-            if (!changed) {
-                for (const [type, key] of Object.entries(CATEGORIES)) {
-                    if (before[`cat:${type}`] !== JSON.stringify(readArray(key))) { changed = true; break; }
-                }
-            }
-            if (!changed) return;
-
-            if (typeof renderAll === "function") renderAll();
-            else if (typeof renderSummaryModule === "function") {
-                renderSummaryModule();
-                renderCalibModule();
-                renderDowntimeModule();
-                renderCalendarModule();
-                renderProjectsModule();
-            }
+            // Redraw only when something changed, to avoid chart flicker.
+            if (before !== JSON.stringify(snapshot())) reloadAndRender();
         } catch (e) {
             console.warn("Cloud background refresh:", e);
         }
@@ -730,12 +759,12 @@ window.CloudSync = (() => {
 
         localStorage.setItem = function(key, value) {
             originalSet(key, value);
-            if (watched.has(key)) schedulePush();
+            if (watched.has(key) && !internalWrite) schedulePush();
         };
 
         localStorage.removeItem = function(key) {
             originalRemove(key);
-            if (watched.has(key)) schedulePush();
+            if (watched.has(key) && !internalWrite) schedulePush();
         };
     }
 
@@ -757,6 +786,10 @@ window.CloudSync = (() => {
         }
         return result;
     }
+
+    window.addEventListener("beforeunload", (e) => {
+        if (ready && canWrite() && (timer || syncing || isDirty())) { e.preventDefault(); e.returnValue = ""; }
+    });
 
     return {
         start,
@@ -5284,8 +5317,10 @@ function calcCalib(list, dateType='all', dateValue='') {
         function dedupeEquipmentCodes() {
             const byKey = new Map(), result = [];
             (equipmentList || []).forEach(record => {
-                const code = String(record.code || '').trim(); if (!code) return;
-                const key = `${normalizePlant(record.plant)}||${code.toLowerCase()}`;
+                const code = String(record.code || '').trim();
+                // A new, not yet named row in a folder must survive a reload.
+                if (!code) { if (record.folderId) result.push(record); return; }
+                const key = `${record.folderId || ''}||${normalizePlant(record.plant)}||${code.toLowerCase()}`;
                 if (!byKey.has(key)) { byKey.set(key, record); result.push(record); return; }
                 const target = byKey.get(key);
                 const merged = mergeSharedCalibrationCycles(normalizeSharedCalibrationCycles(target), normalizeSharedCalibrationCycles(record));
@@ -6756,26 +6791,38 @@ function calcCalib(list, dateType='all', dateValue='') {
 let PAS_CAL_FOLDERS = [];
 function pasLoadFolders(){
   try {
-    const raw=localStorage.getItem('suite_calibration_folders');
-    PAS_CAL_FOLDERS=raw?JSON.parse(raw):[];
-    if(!Array.isArray(PAS_CAL_FOLDERS)) PAS_CAL_FOLDERS=[];
-    PAS_CAL_FOLDERS=PAS_CAL_FOLDERS.filter(f=>f && typeof f==='object' && !Array.isArray(f) && f.id && f.name);
+    let raw=JSON.parse(localStorage.getItem('suite_calibration_folders')||'[]');
+    if(!Array.isArray(raw)) raw=[];
+    const byId=new Map();
+    raw.forEach(v=>{
+      let f=v;
+      for(let i=0;i<5 && typeof f==='string';i++){ try{ f=JSON.parse(f); }catch(_){ f=null; } }
+      if(f && typeof f==='object' && !Array.isArray(f) && f.id && f.name) byId.set(String(f.id),f);
+    });
+    PAS_CAL_FOLDERS=[...byId.values()];
   } catch(e){ PAS_CAL_FOLDERS=[]; }
-  // Migrate existing instrument records into folders once, preserving records.
+  // Every record must belong to an existing folder, otherwise it is counted but never shown.
   let migrated=false;
   (equipmentList || []).forEach(r=>{
-    if(!r.folderId){
-      let f=PAS_CAL_FOLDERS.find(x=>x.plant===r.plant && String(x.name).toLowerCase()===String(r.type||'Uncategorized Instrument').toLowerCase());
-      if(!f){ f={id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),name:r.type||'Uncategorized Instrument',plant:r.plant||'Plant 1',area:r.area||r.section||''}; PAS_CAL_FOLDERS.push(f); }
-      r.folderId=f.id; migrated=true;
+    if(r.folderId && PAS_CAL_FOLDERS.some(f=>String(f.id)===String(r.folderId))) return;
+    const name=r.type||'Uncategorized Instrument', plant=normalizePlant(r.plant||'Plant 1');
+    let f=!r.folderId && PAS_CAL_FOLDERS.find(x=>normalizePlant(x.plant)===plant && String(x.name).toLowerCase()===String(name).toLowerCase());
+    if(!f){
+      // Reuse a lost folder's id so all of its records come back together.
+      f={id:r.folderId||('fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7)),name,plant,area:r.area||r.section||''};
+      PAS_CAL_FOLDERS.push(f);
     }
+    if(r.folderId!==f.id){ r.folderId=f.id; migrated=true; }
   });
-  if(migrated && typeof saveStorage==='function') saveStorage();
   pasSaveFolders();
+  if(migrated && typeof saveStorage==='function') saveStorage();
 }
 function pasSaveFolders(){
   try {
-    localStorage.setItem('suite_calibration_folders',JSON.stringify(PAS_CAL_FOLDERS));
+    const next=JSON.stringify(PAS_CAL_FOLDERS);
+    // Write only real changes; rendering must not trigger cloud saves.
+    if(localStorage.getItem('suite_calibration_folders')===next) return;
+    localStorage.setItem('suite_calibration_folders',next);
     if(window.CloudSync?.schedulePush) window.CloudSync.schedulePush();
   } catch(e) { alert('Unable to save folders: '+(e?.message||e)); }
 }
@@ -6795,7 +6842,7 @@ function openEquipModal(){
   const name=prompt('Instrument Name / Folder Name:'); if(!name || !name.trim()) return;
   const plant=prompt('Plant (Plant 1, Plant 2, or PreMix Plant):','Plant 1'); if(!plant) return;
   const area=prompt('Area / Section:',''); if(area===null) return;
-  const folder={id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name:name.trim(),plant:plant.trim(),area:area.trim()};
+  const folder={id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name:name.trim(),plant:normalizePlant(plant),area:area.trim()};
   PAS_CAL_FOLDERS.push(folder); pasSaveFolders(); renderCalibModule();
   setTimeout(()=>{ const d=document.getElementById('pas-folder-'+folder.id); if(d)d.open=true; },0);
 }
@@ -6811,7 +6858,13 @@ function pasSaveEquipmentCode(recordId,value){
   const rec=equipmentList.find(r=>String(r.id)===String(recordId));if(!rec)return;
   const code=String(value||'').trim();
   if(code && equipmentList.some(r=>String(r.id)!==String(recordId)&&r.folderId===rec.folderId&&String(r.code||'').trim().toLowerCase()===code.toLowerCase())){alert('This equipment code already exists in this folder.');return;}
-  rec.code=code;saveStorage();renderCalibModule();renderSummaryModule();
+  rec.code=code;
+  // Keep calibration entries assigned to the renamed code.
+  if(Array.isArray(rec.calibrationCycles)) rec.calibrationCycles.forEach(c=>{
+    c.codes=[code];
+    ['external','internal'].forEach(t=>(c[t]||[]).forEach(e=>{e.codes=[code];}));
+  });
+  saveStorage();renderCalibModule();renderSummaryModule();
 }
 
 function copyCalibrationDataToCode(recordId){
@@ -6854,6 +6907,7 @@ function renderCalibrationMonthMatrix(records){
   yearSelect.innerHTML=ys.map(y=>`<option value="${y}">${y}</option>`).join('');yearSelect.value=ys.includes(prev)?prev:String(new Date().getFullYear());
   const year=yearSelect.value, months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
   const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
+  const openIds=new Set([...host.querySelectorAll('details[open]')].map(d=>d.id));
   host.innerHTML=folders.map(f=>{
     const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
     const rows=list.map((r,i)=>{
@@ -6867,8 +6921,8 @@ function renderCalibrationMonthMatrix(records){
     }).join('');
     return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr><th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="16" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}<p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
   }).join('')||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
+  host.querySelectorAll('details').forEach(d=>{ if(openIds.has(d.id)) d.open=true; });
 }
-document.addEventListener('DOMContentLoaded',()=>{pasLoadFolders();});
 </script>
 
 </body>
