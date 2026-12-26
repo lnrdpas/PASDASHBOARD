@@ -1184,6 +1184,38 @@ html.pdf-onepage #module-summary th,html.pdf-onepage #module-summary td{padding:
 html.pdf-onepage body{min-height:0!important;display:block!important;margin:0!important}
 </style>
 <style media="screen">.print-chart{display:none}</style>
+<style id="pdf-clean-pages" media="print">
+*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;animation:none!important;transition:none!important}
+html,body,#app-content,#app-content main{display:block!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important}
+#app-content main{margin:0!important;padding:0!important;max-width:100%!important}
+#app-content main>section{break-after:auto!important;page-break-after:auto!important}
+#app-content main>section.hidden,[id^="modal-"]{display:none!important}
+#app-content .sticky{position:static!important}
+#app-content [class*="max-h-"]{max-height:none!important;overflow:visible!important}
+html:not(.pdf-onepage) #app-content main .overflow-hidden.rounded-xl,
+html:not(.pdf-onepage) #app-content main .overflow-hidden.rounded-2xl,
+html:not(.pdf-onepage) #app-content main .overflow-x-auto{overflow:visible!important}
+html:not(.pdf-onepage) #app-content main [class*="min-w-["]{min-width:0!important}
+/* wide tables: size columns to content and wrap, so text never overlaps */
+html:not(.pdf-onepage) #app-content main table{table-layout:auto!important;width:100%!important;min-width:0!important}
+html:not(.pdf-onepage) #app-content main th,
+html:not(.pdf-onepage) #app-content main td{white-space:normal!important;overflow-wrap:anywhere;word-break:normal;padding:3px 4px!important;font-size:7.5pt!important;line-height:1.25!important}
+html:not(.pdf-onepage) #app-content main td button:disabled{font-size:7pt!important}
+thead{display:table-header-group}
+tfoot{display:table-row-group}
+tr,img,.print-chart{break-inside:avoid;page-break-inside:avoid}
+h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
+/* side-by-side panels holding tables stack, so they can flow across pages */
+#app-content main .lg\:grid-cols-12{display:block!important}
+#app-content main .lg\:grid-cols-12>*{margin-bottom:8px}
+/* keep cards and calendar days whole */
+#module-calibration .lg\:grid-cols-8>div,#module-uptime .lg\:grid-cols-4>div,
+#projects-container>div,#calendar-days-grid>div{break-inside:avoid;page-break-inside:avoid}
+#module-calibration .lg\:grid-cols-8{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+#projects-container{grid-template-columns:repeat(2,minmax(0,1fr))!important;align-items:start;gap:8px!important}
+#calendar-days-grid>div{min-height:60px!important;min-width:0;overflow-wrap:anywhere}
+.print-chart{max-height:120mm!important}
+</style>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col transition-colors duration-200">
 
