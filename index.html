@@ -1017,6 +1017,61 @@ window.addEventListener("cloudsync:status", (event) => {
     #calib-month-matrix button:disabled { opacity: .9; }
 #calib-month-matrix th { white-space: nowrap; }
 </style>
+
+<style id="dashboard-theme">
+body{background:#0b1120!important}
+#app-content main{max-width:1600px;padding:1.25rem;width:100%;min-width:0}
+#app-content main>section>*+*{margin-top:1rem}
+#app-content main .rounded-xl,#app-content main .rounded-2xl{border-radius:.875rem}
+#app-content main>section>div:first-child{padding:1rem 1.25rem}
+#app-content main>section>div:first-child h3{font-size:1.05rem}
+#module-summary h3[id^="summary-"],#module-uptime h3[id^="uptime-kpi"],#module-calibration p[id^="calib-kpi"]{font-size:1.9rem;line-height:1.2}
+/* roomy charts */
+.chart-box-container,.chart-box-container canvas{height:360px!important;min-height:360px!important;max-height:360px!important}
+#exec-charts>div:last-child{grid-column:1/-1}
+.summary-pareto-chart-box,.summary-pareto-chart-box canvas{height:500px!important;min-height:500px!important;max-height:500px!important}
+#module-uptime .lg\:col-span-7{grid-column:1/-1}
+#module-uptime #downtime-entry-panel{grid-column:1/-1}
+#chart-downtime-pareto{height:500px!important;max-height:500px!important}
+#module-uptime .chart-box-container{height:500px!important;max-height:500px!important}
+#module-calibration .chart-box-container,#module-calibration .chart-box-container canvas{width:170px;height:170px!important;min-height:170px!important;max-height:170px!important}
+#module-calibration [id^="gauge-"]{width:170px!important}
+.pareto-overlay-canvas{min-height:0!important}
+/* KPI cards: never squeeze eight across a small screen */
+#module-calibration .lg\:grid-cols-8{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+@media(min-width:1100px){#module-calibration .lg\:grid-cols-8{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media screen and (max-width:1099px){#app-content>header{position:static}#app-content>header div{flex-wrap:wrap;min-width:0;max-width:100%}}
+/* sidebar layout */
+@media screen and (min-width:1100px){
+  #app-content:not(.hidden){flex-direction:row;align-items:flex-start}
+  #app-content>header{width:250px;flex:none;height:100vh;top:0;overflow-y:auto;border-bottom:0;border-right:1px solid #1e293b;background:#111a2e;padding:1rem .75rem}
+  #app-content>header>div{flex-direction:column;align-items:stretch;justify-content:flex-start;height:100%;gap:1rem}
+  #app-content>header>div>div{flex-direction:column;align-items:stretch;width:100%;gap:.75rem}
+  #app-content>header h1{font-size:.8rem;flex-wrap:wrap}
+  #app-content>header p{font-size:.65rem}
+  #app-content>header nav{flex-direction:column;overflow:visible;background:transparent;border:0;padding:0;gap:.25rem;order:-1}
+  #app-content>header nav button{text-align:left;padding:.7rem .85rem;font-size:.8rem}
+  #app-content>header button,#current-access-badge{justify-content:center}
+  #app-content>header button span{display:inline}
+}
+/* report summary */
+.report-box{background:#111a2e;border:1px solid #1d4ed8;border-radius:.875rem;padding:1.25rem;font-size:.8rem}
+.report-box h4{font-weight:800;color:#fff;font-size:.95rem}
+.report-box h5{font-weight:700;color:#93c5fd;margin:.9rem 0 .35rem;text-transform:uppercase;font-size:.7rem;letter-spacing:.05em}
+.report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem;margin-top:.75rem}
+.report-grid div{background:#0b1120;border-radius:.6rem;padding:.6rem .75rem}
+.report-grid span{display:block;color:#94a3b8;font-size:.68rem}
+.report-grid b{font-size:1.15rem;color:#fff}
+.report-box table{width:100%;border-collapse:collapse}
+.report-box th,.report-box td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #1e293b}
+.report-box th{color:#94a3b8;font-size:.68rem;text-transform:uppercase}
+.report-box button{background:#2563eb;color:#fff;font-weight:700;border-radius:.6rem;padding:.4rem .8rem;font-size:.72rem}
+@media print{
+  .report-box button,#cloud-sync-status{display:none!important}
+  .report-box{break-inside:auto}
+  .chart-box-container,.chart-box-container canvas{height:300px!important;min-height:300px!important;max-height:300px!important}
+}
+</style>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col transition-colors duration-200">
 
@@ -1207,7 +1262,7 @@ window.addEventListener("cloudsync:status", (event) => {
                 </div>
 
                 <!-- ALL THREE GRAPHS BESIDE EACH OTHER IN A 3-COLUMN GRID -->
-                <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                <div id="exec-charts" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div class="bg-slate-800/90 border border-slate-700/60 p-3 rounded-xl space-y-2 overflow-visible flex flex-col justify-between">
                         <div class="flex items-center justify-between gap-2">
                             <h4 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
@@ -5950,6 +6005,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return { hrs, uptime, mtbf, mttr, failures, availableHours };
             };
             const primaryMetrics = calcReliabilityMetrics(primaryLogs);
+            window.__uptimeReport = { logs: primaryLogs, period: primaryValue || 'All Time' };
             const compareMetrics = isCompare ? calcReliabilityMetrics(compareLogs) : null;
             const totalHrs = primaryMetrics.hrs;
             const uptimePct = primaryMetrics.uptime;
@@ -6232,7 +6288,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 // Find equipment scheduled or calibrated on this date
                 const matchedEq = equipmentList.filter(eq => {
                     if (currentPlant !== "ALL" && normalizePlant(eq.plant) !== normalizePlant(currentPlant)) return false;
-                    return eq.extSched === dateStr || eq.extCalib === dateStr || eq.intSched === dateStr || eq.intCalib === dateStr;
+                    return calibEntries(eq).some(e => e.sched === dateStr || e.calib === dateStr);
                 });
 
                 const cell = document.createElement("div");
@@ -6465,6 +6521,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return true;
             });
 
+            window.__projectsReport = { list: filtered, period: dateText };
             const container = document.getElementById("projects-container");
             container.innerHTML = "";
 
@@ -6923,6 +6980,116 @@ function renderCalibrationMonthMatrix(records){
   }).join('')||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
   host.querySelectorAll('details').forEach(d=>{ if(openIds.has(d.id)) d.open=true; });
 }
+</script>
+
+<script>
+/* Report Summary panel for every page. Follows the plant and date selection on that page. */
+function calibEntries(rec){
+  const out=[];
+  normalizeSharedCalibrationCycles(rec).forEach(c=>['external','internal'].forEach(type=>(c[type]||[]).forEach(e=>{
+    if(e.sched||e.calib) out.push({type:type==='external'?'External':'Internal',sched:e.sched||'',calib:e.calib||'',status:getSubCalibStatus(e.sched||'',e.calib||'')});
+  })));
+  return out;
+}
+(function(){
+  const $=id=>document.getElementById(id);
+  const txt=id=>($(id)?.textContent||'—').trim();
+  const h=v=>escapeHtml(String(v??''))||'—';
+  const plantName=()=>currentPlant==='ALL'?'All Plants':currentPlant;
+  const inPlant=x=>currentPlant==='ALL'||normalizePlant(x.plant)===normalizePlant(currentPlant);
+  const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+  const table=(head,rows,empty)=>rows.length
+    ?`<div style="overflow-x:auto"><table><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${h(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    :`<p style="color:#94a3b8">${empty}</p>`;
+  function panel(module,title,period,metrics,sections){
+    const section=$('module-'+module); if(!section) return;
+    let box=$('report-'+module);
+    if(!box){ box=document.createElement('div'); box.id='report-'+module; box.className='report-box'; section.appendChild(box); }
+    box.innerHTML=`<div style="display:flex;justify-content:space-between;gap:.75rem;flex-wrap:wrap;align-items:center">
+        <div><h4>${title} — Report Summary</h4><p style="color:#94a3b8">${h(plantName())} · ${h(period)} · As of ${today()}</p></div>
+        <button type="button">Copy summary</button></div>
+      <div class="report-grid">${metrics.map(m=>`<div><span>${m[0]}</span><b>${h(m[1])}</b></div>`).join('')}</div>
+      ${sections.map(x=>`<h5>${x[0]}</h5>${x[1]}`).join('')}`;
+    const btn=box.querySelector('button');
+    btn.onclick=async()=>{
+      const clone=box.cloneNode(true); clone.querySelector('button').remove();
+      const lines=[...clone.querySelectorAll('h4,p,.report-grid>div,h5,tr')].map(el=>
+        el.tagName==='TR'?[...el.children].map(c=>c.textContent).join(' | ')
+        :el.matches('.report-grid>div')?`${el.firstChild.textContent}: ${el.lastChild.textContent}`
+        :el.tagName==='H5'?'\n'+el.textContent.toUpperCase():el.textContent);
+      try{ await navigator.clipboard.writeText(lines.join('\n')); btn.textContent='Copied ✓'; }
+      catch(_){ btn.textContent='Copy not allowed by browser'; }
+    };
+  }
+  // Open calibration entries (not yet calibrated) for the selected plant.
+  function openCalibrations(){
+    const rows=[];
+    equipmentList.filter(inPlant).forEach(r=>calibEntries(r).forEach(e=>{
+      if(e.status==='OVERDUE'||e.status==='PENDING') rows.push([r.code,r.type,r.plant,e.type,e.sched,e.status]);
+    }));
+    return rows.sort((a,b)=>a[4].localeCompare(b[4]));
+  }
+  const calHead=['Code','Instrument','Plant','Type','Schedule','Status'];
+  const groupHours=(logs,field)=>{
+    const m=new Map();
+    logs.forEach(l=>{const k=l[field]||'Unclassified',x=m.get(k)||[0,0];x[0]++;x[1]+=downtimeHours(l);m.set(k,x);});
+    return [...m].sort((a,b)=>b[1][1]-a[1][1]).map(([k,v])=>[k,v[0],v[1].toFixed(1)+' hrs']);
+  };
+  const builders={
+    summary(){
+      const type=$('summary-filter-type').value;
+      const val=id=>$(id)?.value||'';
+      const period=type==='all'?'All Time':type==='year'?val('summary-year-filter'):type==='month'?val('summary-month-filter')
+        :type==='compare-year'?`${val('summary-year-filter')} vs ${val('summary-compare-year')}`:`${val('summary-month-filter')} vs ${val('summary-compare-month')}`;
+      const open=openCalibrations(), late=open.filter(r=>r[5]==='OVERDUE');
+      const top=aggregateHighestDowntimeRows(downtimeLogs.filter(d=>inPlant(d)&&(type==='all'||String(d.start||'').startsWith(type.includes('year')?val('summary-year-filter'):val('summary-month-filter')))),'summary')
+        .slice(0,5).map(x=>[x.equipment,x.equipmentCategory,x.line,x.duration.toFixed(1)+' hrs']);
+      panel('summary','Executive',period,[['Availability',txt('summary-availability-rate')],['System uptime',txt('summary-uptime-rate')],['Calibration compliance',txt('summary-calib-compliance')],['Projects',txt('summary-projects-count')],['Total downtime',txt('summary-dt-hours')],['MTBF',txt('summary-dt-mtbf')],['MTTR',txt('summary-dt-mttr')],['Overdue calibrations (current)',late.length]],
+        [['Top downtime equipment',table(['Code','Category','Line','Downtime'],top,'No downtime recorded for this period.')],
+         ['Overdue calibrations (current, all dates)',table(calHead,late.slice(0,10),'None overdue.')+(late.length>10?`<p>+${late.length-10} more. See the Calibration page.</p>`:'')]]);
+    },
+    calibration(){
+      panel('calibration','Calibration','All dates',[['Scheduled entries',txt('calib-kpi-total')],['Done',txt('calib-kpi-done')],['Done late',txt('calib-kpi-overdue-done')],['Overdue',txt('calib-kpi-overdue')],['Due within 90 days',txt('calib-kpi-pending')],['Due later',txt('calib-kpi-stsok')],['External compliance',txt('ext-percent-text')],['Internal compliance',txt('int-percent-text')]],
+        [['Action list: overdue and due within 90 days',table(calHead,openCalibrations(),'Nothing overdue or due within 90 days.')]]);
+    },
+    uptime(){
+      const r=window.__uptimeReport; if(!r) return;
+      panel('uptime','Uptime / Downtime',r.period,[['Uptime',txt('uptime-kpi-percent')],['Total downtime',txt('uptime-kpi-hours')],['MTBF',txt('uptime-kpi-mtbf')],['MTTR',txt('uptime-kpi-mttr')],['Events',r.logs.length]],
+        [['By failure category',table(['Failure category','Events','Downtime'],groupHours(r.logs,'category'),'No events.')],
+         ['By line',table(['Line','Events','Downtime'],groupHours(r.logs,'line'),'No events.')],
+         ['Longest events',table(['Code','Line','Start','Downtime','Action taken'],[...r.logs].sort((a,b)=>downtimeHours(b)-downtimeHours(a)).slice(0,5).map(l=>[l.code,l.line,String(l.start||'').replace('T',' '),downtimeHours(l).toFixed(1)+' hrs',l.notes]),'No events.')]]);
+    },
+    calendar(){
+      const month=`${calendarDate.getFullYear()}-${String(calendarDate.getMonth()+1).padStart(2,'0')}`, rows=[];
+      let scheduled=0,done=0,overdue=0;
+      equipmentList.filter(inPlant).forEach(r=>calibEntries(r).forEach(e=>{
+        if(!e.sched.startsWith(month)) return;
+        scheduled++; if(e.calib) done++; if(e.status==='OVERDUE') overdue++;
+        rows.push([r.code,r.type,r.plant,e.type,e.sched,e.calib,e.status]);
+      }));
+      rows.sort((a,b)=>a[4].localeCompare(b[4]));
+      panel('calendar','Calibration Calendar',txt('calendar-month-year'),[['Scheduled this month',scheduled],['Completed',done],['Not yet done',scheduled-done],['Overdue',overdue]],
+        [['Schedule for the month',table(['Code','Instrument','Plant','Type','Schedule','Calibrated','Status'],rows,'Nothing scheduled this month.')]]);
+    },
+    projects(){
+      const r=window.__projectsReport; if(!r) return;
+      const count=st=>r.list.filter(p=>p.status===st).length;
+      const late=r.list.filter(p=>p.status!=='Completed'&&p.date&&p.date<today()).length;
+      const avg=r.list.length?Math.round(r.list.reduce((a,p)=>a+Number(p.progress||0),0)/r.list.length):0;
+      panel('projects','Automation Projects',r.period,[['Projects',r.list.length],['In progress',count('In Progress')],['Planning',count('Planning')],['Pending',count('Pending')],['On hold',count('On Hold')],['Completed',count('Completed')],['Past target date',late],['Average progress',avg+'%']],
+        [['Project status',table(['Project','Plant','Lead','Target','Progress','Status','Latest update'],r.list.map(p=>[p.title,p.plant,p.lead,p.date,(p.progress||0)+'%',p.status,p.notes]),'No projects for this selection.')]]);
+    }
+  };
+  // Refresh each page's panel after that page redraws.
+  [['renderSummaryModule','summary'],['renderCalibTable','calibration'],['renderDowntimeModule','uptime'],['renderCalendarModule','calendar'],['renderProjectsModule','projects']].forEach(([fn,key])=>{
+    const original=window[fn];
+    window[fn]=function(){
+      const result=original.apply(this,arguments);
+      try{ builders[key](); }catch(e){ console.error('Report summary error ('+key+'):',e); }
+      return result;
+    };
+  });
+})();
 </script>
 
 </body>
