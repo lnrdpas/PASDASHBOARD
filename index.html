@@ -1142,11 +1142,46 @@ body{background:#0b1120!important}
   .has-print-chart>canvas{display:none!important}
   #exec-charts{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
   #exec-charts>div:last-child{grid-column:1/-1}
+  #module-uptime .lg\:col-span-7{grid-column:1/-1!important}
   :has(>.has-print-chart){break-inside:avoid;page-break-inside:avoid}
   .has-print-chart{break-inside:avoid}
   .print-chart{max-height:150mm;object-fit:contain}
   #module-summary .rounded-2xl,#module-uptime .rounded-2xl,#exec-charts>div{break-inside:avoid;min-width:0}
   #app-content main,#app-content main>section{width:100%!important;max-width:100%!important;min-width:0}
+</style>
+<style id="pdf-onepage">
+html.pdf-onepage .pdf-hidden-row{display:none!important}
+.pdf-more{color:#94a3b8;font-size:11px;margin-top:4px}
+html.pdf-onepage,html.pdf-onepage body{font-size:16px!important}
+html.pdf-onepage #app-content #module-summary#module-summary{height:auto!important;grid-template-rows:auto!important}
+html.pdf-onepage #app-content #module-summary>*{overflow:visible!important;break-inside:auto!important}
+html.pdf-onepage #module-summary th,html.pdf-onepage #module-summary td{font-size:11px!important;line-height:1.3!important}
+html.pdf-onepage #module-summary table{width:100%!important;min-width:0!important;table-layout:fixed!important}
+html.pdf-onepage #module-summary .overflow-x-auto,html.pdf-onepage #module-summary [class*="max-h-"]{overflow:visible!important;max-height:none!important}
+html.pdf-onepage #app-content,html.pdf-onepage #app-content main{display:block!important;margin:0!important;padding:0!important;min-height:0!important;max-width:none!important}
+html.pdf-onepage #app-content>header{display:none!important}
+html.pdf-onepage #app-content main>section:not(#module-summary){display:none!important}
+html.pdf-onepage #module-summary{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.7fr)!important;gap:8px!important;width:1600px!important;max-width:none!important;margin:0 auto!important;page-break-after:auto!important;align-items:stretch}
+html.pdf-onepage #module-summary>*{margin:0!important;min-width:0;break-inside:auto}
+html.pdf-onepage #module-summary>:nth-child(1),html.pdf-onepage #module-summary>:nth-child(2),html.pdf-onepage #exec-charts{grid-column:1/-1!important}
+html.pdf-onepage #module-summary>:nth-child(1){padding:10px 16px!important}
+html.pdf-onepage #module-summary select,html.pdf-onepage #module-summary button{display:none!important}
+html.pdf-onepage #module-summary>:nth-child(2){display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important}
+html.pdf-onepage #module-summary>:nth-child(2)>div{padding:8px 14px!important}
+html.pdf-onepage #exec-charts{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.7fr)!important;gap:8px!important;height:500px}
+html.pdf-onepage #exec-charts>div{grid-column:auto!important;display:flex!important;flex-direction:column;justify-content:flex-start;height:500px;min-width:0;margin:0!important;padding:10px!important;overflow:hidden}
+html.pdf-onepage #exec-charts .chart-box-container{flex:1 1 0;min-height:0!important;max-height:none!important;height:auto!important;position:relative;margin:0!important}
+html.pdf-onepage #exec-charts .print-chart{display:block!important;position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:contain}
+html.pdf-onepage #exec-charts .has-print-chart>canvas{display:none!important}
+html.pdf-onepage #module-summary>:nth-child(4){display:contents!important}
+html.pdf-onepage #module-summary>:nth-child(4)>div,html.pdf-onepage #module-summary>:nth-child(5){grid-column:auto!important;min-width:0;margin:0!important;padding:10px!important;overflow:hidden}
+html.pdf-onepage #module-summary>:nth-child(5) .grid{grid-template-columns:minmax(0,1fr)!important;gap:6px!important}
+html.pdf-onepage #module-summary>:nth-child(5) .grid>*{grid-column:1/-1}
+html.pdf-onepage #module-summary>:nth-child(5) .grid.grid-cols-3,html.pdf-onepage #module-summary>:nth-child(5) .grid.sm\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+html.pdf-onepage #module-summary>:nth-child(5) .grid.grid-cols-3>*,html.pdf-onepage #module-summary>:nth-child(5) .grid.sm\:grid-cols-3>*{grid-column:auto}
+html.pdf-onepage #module-summary>:nth-child(5) .grid>div{padding:6px 8px!important}
+html.pdf-onepage #module-summary th,html.pdf-onepage #module-summary td{padding:4px 6px!important}
+html.pdf-onepage body{min-height:0!important;display:block!important;margin:0!important}
 </style>
 <style media="screen">.print-chart{display:none}</style>
 </head>
@@ -7316,17 +7351,42 @@ function calibEntries(rec){
 <script>
 /* PDF keeps the original style; charts are printed as pictures so they always fit their cards. */
 (function(){
+  // Executive Summary: lay it out like the screen view, then scale it to one landscape page.
+  function onePage(section){
+    document.documentElement.classList.add('pdf-onepage');
+    prepare(section);
+    section.style.zoom='';
+    // Keep the page readable: list the top 6 downtime rows and say how many more there are.
+    section.querySelectorAll(':scope>:nth-child(5) tbody').forEach(body=>{
+      const rows=[...body.rows]; if(rows.length<=6) return;
+      rows.slice(6).forEach(r=>{ r.classList.add('pdf-hidden-row'); });
+      const note=document.createElement('p'); note.className='pdf-more';
+      note.textContent=`+${rows.length-6} more — see the Uptime / Downtime report.`;
+      body.closest('table').after(note);
+    });
+    // 990 x 715 px fits inside A4 or Letter landscape with the page margins.
+    section.style.zoom=Math.min(990/1600, 690/section.getBoundingClientRect().height);
+  }
   function clear(){
+    document.documentElement.classList.remove('pdf-onepage');
+    const summary=document.getElementById('module-summary'); if(summary) summary.style.zoom='';
+    removePictures();
+    window.dispatchEvent(new Event('resize'));
+  }
+  function removePictures(){
+    document.querySelectorAll('.pdf-more').forEach(e=>e.remove());
+    document.querySelectorAll('.pdf-hidden-row').forEach(e=>e.classList.remove('pdf-hidden-row'));
     document.querySelectorAll('.print-chart').forEach(i=>i.remove());
     document.querySelectorAll('.has-print-chart').forEach(b=>b.classList.remove('has-print-chart'));
   }
   function prepare(section){
-    clear();
+    removePictures();
     section?.querySelectorAll('canvas:not(.pareto-overlay-canvas)').forEach(canvas=>{
       const chart=window.Chart?.getChart?.(canvas); if(!chart) return;
       const box=canvas.parentElement;
       const round=['doughnut','pie'].includes(chart.config.type);
-      const w=round?360:1040, h=round?340:420;
+      const one=document.documentElement.classList.contains('pdf-onepage');
+      const w=one?(round?410:700):(round?360:1040), h=one?450:(round?340:420);
       const boxStyle=box.getAttribute('style'), canvasStyle=canvas.getAttribute('style');
       const ratio=chart.options.devicePixelRatio, keep=chart.options.maintainAspectRatio;
       [box,canvas].forEach(el=>['width','min-width','max-width'].forEach(k=>el.style.setProperty(k,w+'px','important')));
@@ -7346,10 +7406,18 @@ function calibEntries(rec){
     });
   }
   const summaryPDF=window.exportSummaryPDF, modulePDF=window.exportModuleReportWithGraph;
-  window.exportSummaryPDF=function(){ prepare(document.getElementById('module-summary')); return summaryPDF.apply(this,arguments); };
+  window.exportSummaryPDF=function(){
+    const app=document.getElementById('app-content');
+    const wasReport=app.classList.contains('report-view'); app.classList.remove('report-view');
+    onePage(document.getElementById('module-summary'));
+    if(wasReport) window.addEventListener('afterprint',()=>app.classList.add('report-view'),{once:true});
+    return summaryPDF.apply(this,arguments);
+  };
   window.exportModuleReportWithGraph=function(mod){ prepare(document.getElementById('module-'+mod)); return modulePDF.apply(this,arguments); };
   // Also covers Ctrl+P.
-  window.addEventListener('beforeprint',()=>{ if(!document.querySelector('.print-chart')) prepare(document.querySelector('#app-content main>section:not(.hidden)')); });
+  window.addEventListener('beforeprint',()=>{ if(document.querySelector('.print-chart')) return;
+    const section=document.querySelector('#app-content main>section:not(.hidden)');
+    section?.id==='module-summary' ? onePage(section) : prepare(section); });
   window.addEventListener('afterprint',clear);
 })();
 </script>
