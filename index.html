@@ -1135,6 +1135,20 @@ body{background:#0b1120!important}
 }
 </style>
 <style media="print">.report-box,.view-switch,#cloud-sync-status{display:none!important}</style>
+<style media="print">
+  .print-chart{display:block!important;margin:0 auto;width:100%;height:auto!important}
+  .print-chart.round{max-width:270px}
+  .has-print-chart{height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;max-width:100%!important}
+  .has-print-chart>canvas{display:none!important}
+  #exec-charts{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+  #exec-charts>div:last-child{grid-column:1/-1}
+  :has(>.has-print-chart){break-inside:avoid;page-break-inside:avoid}
+  .has-print-chart{break-inside:avoid}
+  .print-chart{max-height:150mm;object-fit:contain}
+  #module-summary .rounded-2xl,#module-uptime .rounded-2xl,#exec-charts>div{break-inside:avoid;min-width:0}
+  #app-content main,#app-content main>section{width:100%!important;max-width:100%!important;min-width:0}
+</style>
+<style media="screen">.print-chart{display:none}</style>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col transition-colors duration-200">
 
@@ -4242,6 +4256,7 @@ body{background:#0b1120!important}
                 const ctx = overlay.getContext('2d');
                 ctx.setTransform(dpr,0,0,dpr,0,0);
                 ctx.clearRect(0,0,w,h);
+                if (!(chart.data?.datasets || []).some(d => (d.data || []).some(v => Number(v) > 0))) return;
 
                 const datasetIndex = chart.data.datasets.findIndex(ds => ds && ds.type === 'line' && ds.label === 'Cumulative %');
                 if (datasetIndex < 0) return;
@@ -7297,6 +7312,47 @@ function calibEntries(rec){
 })();
 </script>
 
+
+<script>
+/* PDF keeps the original style; charts are printed as pictures so they always fit their cards. */
+(function(){
+  function clear(){
+    document.querySelectorAll('.print-chart').forEach(i=>i.remove());
+    document.querySelectorAll('.has-print-chart').forEach(b=>b.classList.remove('has-print-chart'));
+  }
+  function prepare(section){
+    clear();
+    section?.querySelectorAll('canvas:not(.pareto-overlay-canvas)').forEach(canvas=>{
+      const chart=window.Chart?.getChart?.(canvas); if(!chart) return;
+      const box=canvas.parentElement;
+      const round=['doughnut','pie'].includes(chart.config.type);
+      const w=round?360:1040, h=round?340:420;
+      const boxStyle=box.getAttribute('style'), canvasStyle=canvas.getAttribute('style');
+      const ratio=chart.options.devicePixelRatio, keep=chart.options.maintainAspectRatio;
+      [box,canvas].forEach(el=>['width','min-width','max-width'].forEach(k=>el.style.setProperty(k,w+'px','important')));
+      [box,canvas].forEach(el=>['height','min-height','max-height'].forEach(k=>el.style.setProperty(k,h+'px','important')));
+      chart.options.devicePixelRatio=2; chart.options.maintainAspectRatio=false;
+      chart.resize(w,h); chart.update('none'); chart.$drawParetoFrontOverlay?.();
+      const out=document.createElement('canvas'); out.width=canvas.width; out.height=canvas.height;
+      const ctx=out.getContext('2d'); ctx.drawImage(canvas,0,0);
+      const overlay=box.querySelector('.pareto-overlay-canvas');
+      if(overlay && overlay.width) ctx.drawImage(overlay,0,0,out.width,out.height);
+      const img=new Image(); img.className='print-chart'+(round?' round':''); img.alt=''; img.src=out.toDataURL('image/png');
+      boxStyle===null?box.removeAttribute('style'):box.setAttribute('style',boxStyle);
+      canvasStyle===null?canvas.removeAttribute('style'):canvas.setAttribute('style',canvasStyle);
+      chart.options.devicePixelRatio=ratio; chart.options.maintainAspectRatio=keep;
+      chart.resize(); chart.update('none'); chart.$drawParetoFrontOverlay?.();
+      box.appendChild(img); box.classList.add('has-print-chart');
+    });
+  }
+  const summaryPDF=window.exportSummaryPDF, modulePDF=window.exportModuleReportWithGraph;
+  window.exportSummaryPDF=function(){ prepare(document.getElementById('module-summary')); return summaryPDF.apply(this,arguments); };
+  window.exportModuleReportWithGraph=function(mod){ prepare(document.getElementById('module-'+mod)); return modulePDF.apply(this,arguments); };
+  // Also covers Ctrl+P.
+  window.addEventListener('beforeprint',()=>{ if(!document.querySelector('.print-chart')) prepare(document.querySelector('#app-content main>section:not(.hidden)')); });
+  window.addEventListener('afterprint',clear);
+})();
+</script>
 
 </body>
 </html>
