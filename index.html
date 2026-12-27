@@ -1134,7 +1134,19 @@ body{background:#0b1120!important}
   .milestone-row .milestone-name{grid-column:1/-1}
 }
 </style>
-<style media="print">.report-box,.view-switch,#cloud-sync-status{display:none!important}</style>
+<style media="print">html:not(.pdf-report) .report-box,.view-switch,#cloud-sync-status{display:none!important}</style>
+<style id="pdf-report-summary" media="print">
+html.pdf-report #app-content main>section{display:block!important;height:auto!important;zoom:1!important}
+html.pdf-report #app-content main>section>*{display:none!important}
+html.pdf-report #app-content main>section.hidden{display:none!important}
+html.pdf-report #app-content main>section>.report-box{display:block!important;background:#111a2e!important;color:#e2e8f0!important;break-inside:auto}
+html.pdf-report #app-content .report-box button{display:none!important}
+html.pdf-report #app-content .report-box h4,html.pdf-report #app-content .report-box .report-grid b{color:#fff!important}
+html.pdf-report #app-content .report-box .report-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+html.pdf-report #app-content .report-box .report-grid>div,html.pdf-report #app-content .report-box h5{break-inside:avoid;break-after:avoid}
+html.pdf-report #app-content main .report-box th,html.pdf-report #app-content main .report-box td{padding:5px 8px!important;font-size:8pt!important;overflow-wrap:break-word!important;vertical-align:top;color:#e2e8f0!important}
+html.pdf-report #app-content main .report-box th,html.pdf-report #app-content main .report-box td[style*="nowrap"]{white-space:nowrap!important;overflow-wrap:normal!important}
+</style>
 <style media="print">
   .print-chart{display:block!important;margin:0 auto;width:100%;height:auto!important}
   .print-chart.round{max-width:270px}
@@ -6745,6 +6757,32 @@ function calcCalib(list, dateType='all', dateValue='') {
             renderProjectsModule();
         }
 
+        // Latest update is written from the timeline steps; saved notes are never overwritten.
+        function getProjectLatestUpdate(pr) {
+            const steps = ensureProjectTimeline(pr).filter(s => s.name);
+            const state = s => String(s.status || '').trim().toLowerCase();
+            const when = s => String(s.end || s.start || '');
+            const active = steps.filter(s => state(s) === 'in progress')
+                .map(s => s.end ? `${s.name} (target ${s.end})` : s.name);
+            const last = steps.filter(s => state(s) === 'completed')
+                .sort((a, b) => when(a).localeCompare(when(b))).pop();
+            const lines = [];
+            if (active.length) lines.push(`In progress: ${active.join(', ')}`);
+            if (last) lines.push(`Last completed: ${last.name}${when(last) ? ` (${when(last)})` : ''}`);
+            return lines.join('\n');
+        }
+
+        // Report text: never blank. Timeline first, then the next step, saved notes, or status.
+        function getProjectReportUpdate(pr) {
+            const auto = getProjectLatestUpdate(pr);
+            if (auto) return auto.replace(/\n/g, ' · ');
+            const next = ensureProjectTimeline(pr).filter(s => s.name && String(s.status || 'Pending').trim() === 'Pending')
+                .sort((a, b) => String(a.start || '9999').localeCompare(String(b.start || '9999')))[0];
+            if (next) return `Next step: ${next.name}${next.end ? ` (target ${next.end})` : ''}`;
+            if (String(pr.notes || '').trim()) return pr.notes;
+            return `${pr.status || 'Planning'}, ${Number(pr.progress || 0)}% done${pr.date ? `, target ${pr.date}` : ''} (no timeline steps)`;
+        }
+
         function renderProjectsModule() {
             populateProjectsYearFilter();
             const type = document.getElementById("projects-date-filter-type")?.value || 'ALL';
@@ -6802,7 +6840,10 @@ function calcCalib(list, dateType='all', dateValue='') {
                             <div class="flex justify-between text-xs font-semibold"><span class="text-slate-400">Project Progress</span><span class="text-white">${computed}%</span></div>
                             <div class="w-full bg-slate-900 h-2 rounded-full overflow-hidden border border-slate-700"><div class="bg-cyan-500 h-full rounded-full transition-all duration-500" style="width:${Math.max(0, Math.min(100, computed))}%"></div></div>
                         </div>
-                        <p class="text-xs text-slate-300 bg-slate-900/60 p-3 rounded-xl border border-slate-700/50">${escapeHtml(pr.notes || 'No milestones logged.')}</p>
+                        <div class="text-xs text-slate-300 bg-slate-900/60 p-3 rounded-xl border border-slate-700/50 space-y-1">
+                            ${getProjectLatestUpdate(pr) ? `<p class="font-semibold text-cyan-300" style="white-space:pre-line">${escapeHtml(getProjectLatestUpdate(pr))}</p>` : ''}
+                            <p>${escapeHtml(pr.notes || (getProjectLatestUpdate(pr) ? '' : 'No milestones logged.'))}</p>
+                        </div>
                         <button id="project-view-btn-${pr.id}" type="button" onclick="toggleProjectTimeline(${pr.id})" class="w-full text-left px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 hover:bg-cyan-500/15 text-[11px] font-semibold transition">
                             <i class="fa-solid fa-eye mr-1"></i> View Timeline
                         </button>
@@ -7051,12 +7092,12 @@ function calcCalib(list, dateType='all', dateValue='') {
                 });
             } else if (modName === 'projects') {
                 filename = "Automation_Projects.xlsx";
-                wsData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones"]];
+                wsData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones", "Latest Update"]];
                 projectsList.forEach(pr => {
                     const st = document.getElementById("projects-status-filter")?.value || 'ALL';
                     if ((currentPlant === "ALL" || pr.plant === currentPlant) && (st === 'ALL' || String(pr.status || 'Planning').trim() === st)
                         && String(pr.title || '').toLowerCase().includes((document.getElementById("projects-title-search")?.value || '').trim().toLowerCase())) {
-                        wsData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes]);
+                        wsData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes, getProjectReportUpdate(pr)]);
                     }
                 });
             }
@@ -7085,9 +7126,9 @@ function calcCalib(list, dateType='all', dateValue='') {
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(wsDtData), "Uptime & Downtime");
 
             // Sheet 3: Projects
-            const wsProjData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones"]];
+            const wsProjData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones", "Latest Update"]];
             projectsList.forEach(pr => {
-                wsProjData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes]);
+                wsProjData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes, getProjectReportUpdate(pr)]);
             });
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(wsProjData), "Automation Projects");
 
@@ -7307,7 +7348,7 @@ function calibEntries(rec){
   const inPlant=x=>currentPlant==='ALL'||normalizePlant(x.plant)===normalizePlant(currentPlant);
   const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
   const table=(head,rows,empty)=>rows.length
-    ?`<div style="overflow-x:auto"><table><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td${/^(\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?|\d+%|[\d.]+ hrs|In Progress|On Hold|OVERDUE|PENDING|OVERDUE, DONE)$/.test(String(c??''))?' style="white-space:nowrap"':''}>${h(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    ?`<div style="overflow-x:auto"><table><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td${/^(\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?|\d+%|[\d.]+ hrs|Plant \\d+|PreMix|In Progress|On Hold|Completed|Planning|Pending|OVERDUE|PENDING|OVERDUE, DONE)$/.test(String(c??''))?' style="white-space:nowrap"':''}>${h(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
     :`<p style="color:#94a3b8">${empty}</p>`;
   function panel(module,title,period,metrics,sections){
     const section=$('module-'+module); if(!section) return;
@@ -7385,7 +7426,7 @@ function calibEntries(rec){
       const late=r.list.filter(p=>p.status!=='Completed'&&p.date&&p.date<today()).length;
       const avg=r.list.length?Math.round(r.list.reduce((a,p)=>a+Number(p.progress||0),0)/r.list.length):0;
       panel('projects','Automation Projects',r.period,[['Projects',r.list.length],['In progress',count('In Progress')],['Planning',count('Planning')],['Pending',count('Pending')],['On hold',count('On Hold')],['Completed',count('Completed')],['Past target date',late],['Average progress',avg+'%']],
-        [['Project status',table(['Project','Plant','Lead','Target','Progress','Status','Latest update'],r.list.map(p=>[p.title,p.plant,p.lead,p.date,(p.progress||0)+'%',p.status,p.notes]),'No projects for this selection.')]]);
+        [['Project status',table(['Project','Plant','Lead','Target','Progress','Status','Latest update'],r.list.map(p=>[p.title,p.plant,p.lead,p.date,(p.progress||0)+'%',p.status,getProjectReportUpdate(p)]),'No projects for this selection.')]]);
     }
   };
   // Refresh each page's panel after that page redraws.
@@ -7483,17 +7524,19 @@ function calibEntries(rec){
       }
     });
   }
+  const isReportView=()=>document.getElementById('app-content').classList.contains('report-view');
+  const reportMode=()=>document.documentElement.classList.add('pdf-report');
+  window.addEventListener('afterprint',()=>document.documentElement.classList.remove('pdf-report'));
   const summaryPDF=window.exportSummaryPDF, modulePDF=window.exportModuleReportWithGraph;
   window.exportSummaryPDF=function(){
     const app=document.getElementById('app-content');
-    const wasReport=app.classList.contains('report-view'); app.classList.remove('report-view');
-    onePage(document.getElementById('module-summary'));
-    if(wasReport) window.addEventListener('afterprint',()=>app.classList.add('report-view'),{once:true});
+    if(app.classList.contains('report-view')) reportMode(); else onePage(document.getElementById('module-summary'));
     return summaryPDF.apply(this,arguments);
   };
-  window.exportModuleReportWithGraph=function(mod){ prepare(document.getElementById('module-'+mod)); return modulePDF.apply(this,arguments); };
+  window.exportModuleReportWithGraph=function(mod){ isReportView() ? reportMode() : prepare(document.getElementById('module-'+mod)); return modulePDF.apply(this,arguments); };
   // Also covers Ctrl+P.
   window.addEventListener('beforeprint',()=>{ if(document.querySelector('.print-chart')||document.documentElement.classList.contains('pdf-onepage')) return;
+    if(isReportView()) return reportMode();
     const section=document.querySelector('#app-content main>section:not(.hidden)');
     section?.id==='module-summary' ? onePage(section) : prepare(section); });
   window.addEventListener('afterprint',clear);
