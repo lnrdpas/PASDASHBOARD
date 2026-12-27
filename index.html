@@ -6840,6 +6840,10 @@ function calcCalib(list, dateType='all', dateValue='') {
             });
 
             window.__projectsReport = { list: filtered, period: filterText };
+            // Completed first, Planning last; newest target date first inside each status.
+            const statusOrder = ['Completed','In Progress','On Hold','Pending','Planning'];
+            const rank = p => { const i = statusOrder.indexOf(String(p.status || 'Planning').trim()); return i < 0 ? statusOrder.length : i; };
+            filtered.sort((a, b) => rank(a) - rank(b) || String(b.date || '').localeCompare(String(a.date || '')));
             const container = document.getElementById("projects-container");
             container.innerHTML = "";
 
