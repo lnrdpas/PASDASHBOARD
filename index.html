@@ -7712,36 +7712,48 @@ function calibEntries(rec){
       return {data:out.toDataURL('image/png'),ratio:c.width/c.height,title:text(card?.querySelector('h3,h4'))};
     });
   }
-  function chartSlides(pptx,name,list){
-    for(let i=0;i<list.length;i+=2){
-      const s=slide(pptx,name+' — Charts'), group=list.slice(i,i+2), bw=group.length===1?12.5:6.1;
-      group.forEach((c,n)=>{
-        const x=0.4+n*6.4, w=Math.min(bw,5.6*c.ratio), h=w/c.ratio;
-        if(c.title) s.addText(c.title,{x,y:1.0,w:bw,h:0.3,fontSize:12,bold:true,color:'93C5FD'});
-        s.addImage({data:c.data,x:x+(bw-w)/2,y:1.4+(5.6-h)/2,w,h});
-      });
-    }
+  function kpis(s,cards,y){
+    const list=cards.slice(0,8), per=Math.min(4,list.length);
+    list.forEach((m,n)=>{
+      const w=12.5/per, x=0.4+(n%per)*w;
+      s.addText([{text:m[0],options:{fontSize:11,color:'94A3B8',breakLine:true}},{text:m[1],options:{fontSize:24,bold:true,color:'FFFFFF'}}],{x,y:y+Math.floor(n/per)*1.0,w:w-0.15,h:0.9,fill:{color:'0B1120'},margin:6});
+    });
+    return y+Math.ceil(list.length/per)*1.0;
   }
-  function metricSlide(pptx,name,sub,cards){
-    for(let i=0;i<cards.length;i+=16){
-      const s=slide(pptx,name+' — Summary',sub);
-      cards.slice(i,i+16).forEach((m,n)=>{
-        const x=0.4+(n%4)*3.15, y=1.3+Math.floor(n/4)*1.45;
-        s.addText([{text:m[0],options:{fontSize:11,color:'94A3B8',breakLine:true}},{text:m[1],options:{fontSize:26,bold:true,color:'FFFFFF'}}],{x,y,w:3,h:1.3,fill:{color:'0B1120'},margin:8});
-      });
-    }
+  const short=(v,n)=>v.length>n?v.slice(0,n-1)+'…':v;
+  function bullets(s,title,items,x,y,w,h){
+    s.addText(title,{x,y,w,h:0.35,fontSize:14,bold:true,color:'93C5FD'});
+    s.addText(items.map(t=>({text:short(t,120),options:{bullet:true,breakLine:true}})),{x,y:y+0.45,w,h:h-0.45,fontSize:12,color:'E2E8F0',valign:'top',fit:'shrink'});
   }
-  function tableSlides(pptx,name,heading,table){
-    const rows=[...table.querySelectorAll('tr')].map(tr=>[...tr.children].map(text));
-    const head=rows.shift(); if(!head||!rows.length) return;
-    const size=head.map((h,i)=>Math.min(45,Math.max(8,h.length,...rows.map(r=>(r[i]||'').length))));
-    const total=size.reduce((a,b)=>a+b,0), colW=size.map(n=>12.5*n/total);
-    const lines=r=>Math.max(1,...r.map((c,i)=>Math.ceil(c.length/(colW[i]*12))));
-    const pages=[[]]; let used=0;
-    rows.forEach(r=>{ const n=lines(r); if(used+n*0.22+0.12>5.3&&pages[pages.length-1].length){pages.push([]);used=0;} pages[pages.length-1].push(r); used+=n*0.22+0.12; });
-    pages.forEach((page,n)=>{
-      const s=slide(pptx,name,heading+(pages.length>1?` (${n+1} of ${pages.length})`:''));
-      s.addTable([head.map(h=>({text:h,options:{bold:true,color:'93C5FD',fill:{color:'0B1120'}}})),...page],{x:0.4,y:1.2,w:12.5,colW,fontSize:10,color:'E2E8F0',fill:{color:'111A2E'},border:{pt:0.5,color:'334155'},valign:'top'});
+  // Top rows of each report table, as short sentences.
+  function highlights(box){
+    const out=[];
+    box?.querySelectorAll('h5').forEach(h=>{
+      const rows=[...(h.nextElementSibling?.querySelectorAll('tbody tr')||[])];
+      if(!rows.length) return;
+      rows.slice(0,3).forEach(r=>out.push(`${text(h)}: ${[...r.children].slice(0,4).map(text).filter(Boolean).join(' · ')}`));
+      if(rows.length>3) out.push(`${text(h)}: ${rows.length-3} more in the dashboard`);
+    });
+    return out.slice(0,8);
+  }
+  function pageSlide(pptx,name,sub,cards,chart,points){
+    const s=slide(pptx,name,sub), y=kpis(s,cards,1.2)+0.15, h=7.2-y;
+    if(chart){
+      const w=Math.min(6.1,h*chart.ratio);
+      s.addImage({data:chart.data,x:0.4+(6.1-w)/2,y,w,h:w/chart.ratio});
+    }
+    if(points.length) bullets(s,'Highlights',points,chart?6.8:0.4,y,chart?6.1:12.5,h);
+  }
+  function projectSlide(pptx){
+    const list=window.__projectsReport?.list||[];
+    const line=p=>`${p.title} (${p.plant}) — ${Number(p.progress||0)}%. ${getProjectReportUpdate(p)}`;
+    const done=list.filter(p=>p.status==='Completed'), open=list.filter(p=>p.status!=='Completed');
+    [['Completed projects',done],['Ongoing and upcoming projects',open]].forEach(([title,group])=>{
+      if(!group.length) return;
+      const s=slide(pptx,title,`${group.length} project${group.length===1?'':'s'}`);
+      const items=group.slice(0,7).map(p=>`${p.status!=='Completed'?'['+(p.status||'Planning')+'] ':''}${line(p)}`);
+      if(group.length>7) items.push(`${group.length-7} more in the dashboard`);
+      bullets(s,'Latest updates',items.map(t=>t.replace(/(\d{4})-(\d{2})-(\d{2})/g,(a,y,m,d)=>new Date(y,m-1,d).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}))),0.4,1.3,12.5,5.8);
     });
   }
 
@@ -7757,17 +7769,24 @@ function calibEntries(rec){
       cover.addText('Plant Operations & Automation Report',{x:0.8,y:2.4,w:11.7,h:1,fontSize:36,bold:true,color:'FFFFFF'});
       cover.addText(now.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}),{x:0.8,y:3.5,w:11.7,h:0.5,fontSize:18,color:'93C5FD'});
       app.classList.remove('report-view');
+      const overview=pptx.addSlide(); overview.background={color:'111A2E'};
+      overview.addText('At a Glance',{x:0.4,y:0.25,w:12.5,h:0.5,fontSize:22,bold:true,color:'FFFFFF'});
+      const glance=[], attention=[];
       for(const [mod,name] of PAGES){
-        const section=document.getElementById('module-'+mod); if(!section||!isPageAllowed(mod)) continue; // only pages this account may view
+        const section=document.getElementById('module-'+mod);
+        if(!section||!isPageAllowed(mod)) continue; // only pages this account may view
         btn.textContent='Preparing '+name+'…';
         switchModule(mod); await wait(1200);
         const box=section.querySelector('.report-box');
-        const sub=text(box?.querySelector('p'));
         const cards=[...(box?.querySelectorAll('.report-grid>div')||[])].map(d=>[text(d.firstElementChild),text(d.lastElementChild)]);
-        if(cards.length) metricSlide(pptx,name,sub,cards);
-        chartSlides(pptx,name,charts(section));
-        box?.querySelectorAll('h5').forEach(h=>{ const t=h.nextElementSibling?.querySelector('table'); if(t) tableSlides(pptx,name,text(h),t); });
+        if(cards.length) glance.push([name,cards.slice(0,3).map(c=>`${c[0]}: ${c[1]}`).join('   |   ')]);
+        cards.forEach(([label,value])=>{ if(/overdue|on hold|past target|pending/i.test(label)&&parseFloat(value)>0) attention.push(`${name}: ${label} — ${value}`); });
+        pageSlide(pptx,name,text(box?.querySelector('p')),cards,charts(section)[0],highlights(box));
+        if(mod==='projects') projectSlide(pptx);
       }
+      glance.forEach(([name,line],n)=>overview.addText([{text:name,options:{fontSize:15,bold:true,color:'93C5FD',breakLine:true}},{text:line,options:{fontSize:13,color:'FFFFFF'}}],{x:0.4,y:1.05+n*1.2,w:12.5,h:1.05,fill:{color:'0B1120'},margin:8}));
+      const end=slide(pptx,'Items Needing Attention');
+      bullets(end,'For discussion',attention.length?attention.slice(0,12):['No overdue, pending or on-hold items in the current view.'],0.4,1.2,12.5,5.9);
       await pptx.writeFile({fileName:`PAS_Report_${now.toISOString().slice(0,10)}.pptx`});
     }catch(e){ console.error(e); alert('Could not create the presentation. '+e.message); }
     finally{
