@@ -1720,6 +1720,10 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             </button>
                         </div>
 
+                        <div class="flex items-center gap-2 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
+                            <i class="fa-solid fa-magnifying-glass text-slate-400"></i>
+                            <input type="text" id="dt-top-search" oninput="pasSyncDowntimeSearch(this)" placeholder="Search code, category, line, notes..." aria-label="Search downtime" class="w-56 bg-transparent text-white focus:outline-none">
+                        </div>
                         <button onclick="openUptimeEquipCategoryManagerModal()" class="admin-only bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-lg">
                             <i class="fa-solid fa-tags"></i> Manage Equipment Category
                         </button>
@@ -1918,7 +1922,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                         <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Historical Downtime Records</h3>
                         <div class="relative w-full sm:w-72">
                             <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                            <input type="text" id="dt-history-search" oninput="renderDowntimeModule()" placeholder="Search downtime history (code, category, notes)..." class="w-full bg-slate-900 border border-slate-700 text-xs rounded-xl pl-9 pr-3 py-1.5 text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <input type="text" id="dt-history-search" oninput="pasSyncDowntimeSearch(this)" placeholder="Search downtime history (code, category, notes)..." class="w-full bg-slate-900 border border-slate-700 text-xs rounded-xl pl-9 pr-3 py-1.5 text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
                         </div>
                     </div>
                     <div class="overflow-x-auto rounded-xl border border-slate-700/50">
@@ -2012,6 +2016,18 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             <input type="date" id="projects-date-from" onchange="renderProjectsModule()" class="bg-slate-800 text-white border border-slate-700 rounded-lg px-2 py-1 hidden">
                             <span id="projects-date-to-label" class="text-slate-500 hidden">to</span>
                             <input type="date" id="projects-date-to" onchange="renderProjectsModule()" class="bg-slate-800 text-white border border-slate-700 rounded-lg px-2 py-1 hidden">
+                        </div>
+                        <div class="flex items-center gap-2 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
+                            <i class="fa-solid fa-list-check text-slate-400"></i>
+                            <span class="text-slate-300 font-semibold">Status:</span>
+                            <select id="projects-status-filter" onchange="renderProjectsModule()" class="bg-transparent text-white font-semibold focus:outline-none cursor-pointer">
+                                <option value="ALL" class="bg-slate-800">All Status</option>
+                                <option value="In Progress" class="bg-slate-800">In Progress</option>
+                                <option value="Pending" class="bg-slate-800">Pending</option>
+                                <option value="Planning" class="bg-slate-800">Planning</option>
+                                <option value="On Hold" class="bg-slate-800">On Hold</option>
+                                <option value="Completed" class="bg-slate-800">Completed</option>
+                            </select>
                         </div>
                         <button onclick="downloadModuleExcel('projects')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-lg shadow-emerald-600/20">
                             <i class="fa-solid fa-file-excel"></i> Excel (.xlsx)
@@ -6182,13 +6198,23 @@ function calcCalib(list, dateType='all', dateValue='') {
             onUptimeFilterTypeChange();
         }
 
+        function pasSyncDowntimeSearch(source) {
+            ['dt-top-search','dt-history-search'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el && el !== source) el.value = source.value;
+            });
+            renderDowntimeModule();
+        }
+
         function renderDowntimeModule() {
             const fType=document.getElementById("uptime-filter-type").value;
             const monthVal=document.getElementById("uptime-month-filter").value;
             const yearVal=document.getElementById("uptime-year-filter").value;
             const compareMonthVal=document.getElementById("uptime-compare-month").value;
             const compareYearVal=document.getElementById("uptime-compare-year").value;
-            const search=document.getElementById("dt-history-search").value.toLowerCase();
+            const search=document.getElementById("dt-history-search").value.trim().toLowerCase();
+            const terms=search.split(/\s+/).filter(Boolean);
+            const found=dt=>{const txt=[dt.code,getDowntimeEquipmentCode(dt),dt.equipment,dt.line,dt.category,dt.notes,dt.plant,dt.start].map(v=>String(v||'')).join(' ').toLowerCase();return terms.every(t=>txt.includes(t));};
             const matches=(dt,type,val)=>{ if(type==='all'||!val)return true; return type==='year'?String(dt.start||'').startsWith(String(val)):String(dt.start||'').startsWith(String(val)); };
             const primaryType=fType==='compare-year'?'year':fType==='compare-month'?'month':fType;
             const primaryValue=primaryType==='year'?yearVal:monthVal;
@@ -6197,12 +6223,12 @@ function calcCalib(list, dateType='all', dateValue='') {
             const isCompare=!!compareType;
             const primaryLogs=downtimeLogs.filter(dt=>{
                 if(currentPlant!=="ALL"&&normalizePlant(dt.plant)!==normalizePlant(currentPlant))return false;
-                if(search){const txt=`${dt.code} ${dt.equipment} ${dt.line} ${dt.category} ${dt.notes}`.toLowerCase();if(!txt.includes(search))return false;}
+                if(!found(dt))return false;
                 return matches(dt,primaryType,primaryValue);
             });
             const compareLogs=isCompare?downtimeLogs.filter(dt=>{
                 if(currentPlant!=="ALL"&&normalizePlant(dt.plant)!==normalizePlant(currentPlant))return false;
-                return matches(dt,compareType,compareValue);
+                return found(dt)&&matches(dt,compareType,compareValue);
             }):[];
 
             const calcReliabilityMetrics = logs => {
@@ -6221,7 +6247,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return { hrs, uptime, mtbf, mttr, failures, availableHours };
             };
             const primaryMetrics = calcReliabilityMetrics(primaryLogs);
-            window.__uptimeReport = { logs: primaryLogs, period: primaryValue || 'All Time' };
+            window.__uptimeReport = { logs: primaryLogs, period: (primaryValue || 'All Time') + (search ? ` • Search: ${search}` : '') };
             const compareMetrics = isCompare ? calcReliabilityMetrics(compareLogs) : null;
             const totalHrs = primaryMetrics.hrs;
             const uptimePct = primaryMetrics.uptime;
@@ -6723,10 +6749,13 @@ function calcCalib(list, dateType='all', dateValue='') {
             const fromFilter = document.getElementById("projects-date-from")?.value || '';
             const toFilter = document.getElementById("projects-date-to")?.value || '';
             const dateText = type === 'YEAR' ? `Year: ${yearFilter}` : type === 'MONTH' ? `Month: ${monthFilter || '—'}` : type === 'RANGE' ? `Range: ${fromFilter || '—'} to ${toFilter || '—'}` : 'All Dates';
-            document.getElementById("projects-chart-year-badge").innerText = dateText;
+            const statusFilter = document.getElementById("projects-status-filter")?.value || 'ALL';
+            const filterText = statusFilter === 'ALL' ? dateText : `${dateText} • Status: ${statusFilter}`;
+            document.getElementById("projects-chart-year-badge").innerText = filterText;
 
             const filtered = projectsList.filter(pr => {
                 if (currentPlant !== "ALL" && normalizePlant(pr.plant) !== normalizePlant(currentPlant)) return false;
+                if (statusFilter !== 'ALL' && String(pr.status || 'Planning').trim() !== statusFilter) return false;
                 const d = String(pr.date || '').slice(0,10);
                 if (type === 'YEAR' && yearFilter !== 'ALL' && !d.startsWith(yearFilter)) return false;
                 if (type === 'MONTH' && monthFilter && !d.startsWith(monthFilter)) return false;
@@ -6737,12 +6766,12 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return true;
             });
 
-            window.__projectsReport = { list: filtered, period: dateText };
+            window.__projectsReport = { list: filtered, period: filterText };
             const container = document.getElementById("projects-container");
             container.innerHTML = "";
 
             if (filtered.length === 0) {
-                container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-500 italic">No automation projects found for the selected date filter and plant.</div>`;
+                container.innerHTML = `<div class="col-span-full text-center py-8 text-slate-500 italic">No automation projects found for the selected filters and plant.</div>`;
             } else {
                 filtered.forEach(pr => {
                     const statusColors = {
@@ -6821,6 +6850,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                             { label: 'In Progress', data: statusCounts['In Progress'], backgroundColor: '#3b82f6', borderRadius: 4 },
                             { label: 'Planning', data: statusCounts['Planning'], backgroundColor: '#eab308', borderRadius: 4 },
                             { label: 'On Hold', data: statusCounts['On Hold'], backgroundColor: '#ef4444', borderRadius: 4 },
+                            { label: 'Pending', data: statusCounts['Pending'] || plants.map(() => 0), backgroundColor: '#a855f7', borderRadius: 4 },
                             { label: 'Completed', data: statusCounts['Completed'], backgroundColor: '#22c55e', borderRadius: 4 }
                         ]
                     },
@@ -7017,7 +7047,8 @@ function calcCalib(list, dateType='all', dateValue='') {
                 filename = "Automation_Projects.xlsx";
                 wsData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones"]];
                 projectsList.forEach(pr => {
-                    if (currentPlant === "ALL" || pr.plant === currentPlant) {
+                    const st = document.getElementById("projects-status-filter")?.value || 'ALL';
+                    if ((currentPlant === "ALL" || pr.plant === currentPlant) && (st === 'ALL' || String(pr.status || 'Planning').trim() === st)) {
                         wsData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes]);
                     }
                 });
