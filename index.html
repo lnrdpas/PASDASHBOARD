@@ -7701,6 +7701,28 @@ function calibEntries(rec){
 html.pas-capture [class*="max-h-"]{max-height:none!important;overflow:visible!important}
 html.pas-capture .sticky{position:static!important}
 html.pas-capture img{display:inline-block}
+html.pas-capture #app-content main .controls-bar,
+html.pas-capture #app-content main #folder-search{display:none!important}
+html.pas-capture #app-content main button[onclick*="deleteInstrumentFolder"],
+html.pas-capture #app-content main button[onclick*="editInstrumentFolder"],
+html.pas-capture #app-content main button[onclick*="moveInstrumentFolder"],
+html.pas-capture #app-content main button[onclick*="copyInstrumentFolder"],
+html.pas-capture #app-content main button[onclick*="renameMainFolder"],
+html.pas-capture #app-content main button[onclick*="copyCalibrationDataToCode"],
+html.pas-capture #app-content main button[onclick*="pasDeleteRow"],
+html.pas-capture #app-content main button[onclick*="deleteProject"],
+html.pas-capture #app-content main button[onclick*="editProject"],
+html.pas-capture #app-content main button[onclick*="deleteDowntime"],
+html.pas-capture #app-content main button[onclick*="editDowntime"],
+html.pas-capture #app-content main button[onclick*="CategoryManagerModal"],
+html.pas-capture #app-content main button[onclick*="downloadModuleExcel"],
+html.pas-capture #app-content main button[onclick*="exportModuleReportWithGraph"],
+html.pas-capture #app-content main button[onclick*="exportSummaryPDF"],
+html.pas-capture #app-content main button[onclick*="openEquipModal"],
+html.pas-capture #app-content main button[onclick*="openProjectModal"],
+html.pas-capture #app-content main button[onclick*="openDowntimeForm"],
+html.pas-capture #app-content main input[type="checkbox"]{visibility:hidden!important}
+html.pas-capture #calib-month-matrix tr>:last-child{visibility:hidden}
 html.pas-capture #app-content main .no-print{display:none!important}
 html.pas-capture #app-content main *{animation:none!important;transition:none!important}
 html.pas-capture .report-box button{visibility:hidden}
@@ -7723,11 +7745,18 @@ html.pas-capture #module-calibration>:first-child button{visibility:hidden}
 
   const skip=el=>el.matches('.no-print,.view-switch,#pas-ppt-btn');
   // One picture of a whole page, however tall.
-  function shot(el){
-    return window.html2canvas(el,{scale:Math.min(1.6,30000/el.scrollHeight),backgroundColor:'#0f172a',useCORS:true,logging:false,ignoreElements:skip,
+  async function shot(el){
+    const c=await window.html2canvas(el,{scale:Math.min(1.6,30000/el.scrollHeight),backgroundColor:'#0f172a',useCORS:true,logging:false,ignoreElements:skip,
       onclone:doc=>doc.querySelectorAll('#app-content main input[type="text"],#app-content main input:not([type])').forEach(i=>{
         const d=doc.createElement('div'); d.className=i.className; d.textContent=i.value; i.replaceWith(d);
+      }) || doc.querySelectorAll('#app-content main select').forEach(el=>{
+        const t=doc.createElement('span'); t.style.fontWeight='700'; t.textContent=el.options[el.selectedIndex]?.text||''; el.replaceWith(t);
       })});
+    // Even margin on all four sides, so content never touches the edge.
+    const pad=Math.round(c.width*0.025), out=document.createElement('canvas');
+    out.width=c.width+pad*2; out.height=c.height+pad*2;
+    const g=out.getContext('2d'); g.fillStyle='#0f172a'; g.fillRect(0,0,out.width,out.height); g.drawImage(c,pad,pad);
+    return out;
   }
   // The same choice as on screen: Report Summary if that view is open, otherwise the dashboard.
   const target=section=>app.classList.contains('report-view')?section.querySelector('.report-box'):section;
