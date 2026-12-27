@@ -7237,7 +7237,7 @@ function pasGroupFolders(folders,draw){
   const groups=new Map(), loose=[];
   folders.forEach(f=>{ const g=String(f.group||'').trim(); if(!g) loose.push(f); else groups.set(g,[...(groups.get(g)||[]),f]); });
   return [...groups.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).map(g=>
-    `<details data-group="${escapeAttr(g)}" ${pasClosedGroups.has(g)?'':'open'} ontoggle="this.open?pasClosedGroups.delete(this.dataset.group):pasClosedGroups.add(this.dataset.group)" class="mb-3 rounded-xl border border-sky-500/40 overflow-hidden"><summary class="cursor-pointer p-3 bg-sky-500/10 font-bold text-sm">🗂️ ${escapeHtml(g)} <span class="text-[10px] text-slate-400">${groups.get(g).length} folder${groups.get(g).length===1?'':'s'}</span></summary><div class="p-2">${groups.get(g).map(draw).join('')}</div></details>`
+    `<details data-group="${escapeAttr(g)}" ${pasClosedGroups.has(g)?'':'open'} ontoggle="this.open?pasClosedGroups.delete(this.dataset.group):pasClosedGroups.add(this.dataset.group)" class="mb-3 rounded-xl border border-sky-500/40 overflow-hidden"><summary class="cursor-pointer p-3 bg-sky-500/10 font-bold text-sm">🗂️ ${escapeHtml(g)} <span class="text-[10px] text-slate-400">${groups.get(g).length} folder${groups.get(g).length===1?'':'s'}</span>${isAdminUser()?' <button type="button" onclick="event.preventDefault();event.stopPropagation();renameMainFolder(this)" class="ml-2 px-2 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold hover:bg-sky-500/25"><i class="fa-solid fa-pen mr-1"></i>Edit</button>':''}</summary><div class="p-2">${groups.get(g).map(draw).join('')}</div></details>`
   ).join('')+loose.map(draw).join('');
 }
 function pasAskGroup(current){
@@ -7245,6 +7245,19 @@ function pasAskGroup(current){
   const typed=prompt('Put into which main folder? Type a new name to create it, or leave blank for none.'+(names.length?'\nExisting: '+names.join(', '):''),current||'Plant 1');
   if(typed===null) return null;
   return names.find(n=>n.toLowerCase()===typed.trim().toLowerCase())||typed.trim();
+}
+function renameMainFolder(btn){
+  if(!isAdminUser()) return;
+  const old=btn.closest('details[data-group]').dataset.group;
+  const typed=prompt('Main folder name (leave blank to remove it and keep the folders inside):',old);
+  if(typed===null) return;
+  const names=PAS_CAL_FOLDERS.map(f=>String(f.group||'').trim()).filter(n=>n&&n!==old);
+  const next=names.find(n=>n.toLowerCase()===typed.trim().toLowerCase())||typed.trim();
+  if(next===old) return;
+  if(names.includes(next) && !confirm(`"${next}" already exists. Put these folders into it?`)) return;
+  if(!next && !confirm(`Remove main folder "${old}"? The folders inside are kept.`)) return;
+  PAS_CAL_FOLDERS.forEach(f=>{ if(String(f.group||'').trim()===old) f.group=next; });
+  pasClosedGroups.delete(old); pasSaveFolders(); renderCalibModule();
 }
 function moveInstrumentFolder(folderId){
   if(!isAdminUser()) return;
