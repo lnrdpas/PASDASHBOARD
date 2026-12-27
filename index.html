@@ -7652,5 +7652,28 @@ function calibEntries(rec){
 })();
 </script>
 
+<script id="long-date-display">
+// Display only: saved data, date pickers and filters keep YYYY-MM-DD.
+(function(){
+  const M=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const RE=/(?<![\w\/-])(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2})[\d:.]*Z?)?(?![\d-])/g;
+  const h24=t=>t.replace(/(?<![\d:])(1[0-2]|0?[1-9]):([0-5]\d)(:[0-5]\d)?\s?([AaPp])\.?[Mm]\b\.?/g,
+    (all,h,min,sec,ap)=>`${String(+h%12+(ap.toLowerCase()==='p'?12:0)).padStart(2,'0')}:${min}${sec||''}`);
+  const nice=t=>h24(t).replace(RE,(all,y,m,d,time)=>M[m-1]&&+d>=1&&+d<=31?`${M[m-1]} ${+d}, ${y}${time?' '+time:''}`:all);
+  function fix(node){
+    const el=node.parentElement; if(!el) return;
+    if(el.closest('script,style,textarea,option:not([value]),[contenteditable="true"]')) return;
+    const next=nice(node.nodeValue); if(next!==node.nodeValue) node.nodeValue=next;
+  }
+  function walk(root){
+    if(root.nodeType===3) return fix(root);
+    if(root.nodeType!==1) return;
+    const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT); let n; while((n=w.nextNode())) fix(n);
+  }
+  walk(document.body);
+  new MutationObserver(list=>list.forEach(m=>m.type==='characterData'?fix(m.target):m.addedNodes.forEach(walk)))
+    .observe(document.body,{childList:true,subtree:true,characterData:true});
+})();
+</script>
 </body>
 </html>
