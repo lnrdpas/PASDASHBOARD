@@ -7211,6 +7211,62 @@ function pasSaveFolders(){
     if(window.CloudSync?.schedulePush) window.CloudSync.schedulePush();
   } catch(e) { alert('Unable to save folders: '+(e?.message||e)); }
 }
+function editInstrumentFolder(folderId){
+  if(!isAdminUser()) return;
+  const folder=PAS_CAL_FOLDERS.find(f=>String(f.id)===String(folderId));
+  if(!folder) return;
+  const name=prompt('Instrument Name / Folder Name:',folder.name); if(!name || !name.trim()) return;
+  const plantInput=prompt('Plant (Plant 1, Plant 2, or PreMix Plant):',folder.plant); if(!plantInput || !plantInput.trim()) return;
+  const areaInput=prompt('Area / Section:',folder.area||''); if(areaInput===null) return;
+  const newName=name.trim(), plant=normalizePlant(plantInput.trim()), area=areaInput.trim(), oldArea=folder.area||'';
+  if(PAS_CAL_FOLDERS.some(f=>String(f.id)!==String(folderId) && normalizePlant(f.plant)===plant && String(f.name).toLowerCase()===newName.toLowerCase())){
+    alert('A folder with this name already exists in '+plant+'.'); return;
+  }
+  Object.assign(folder,{name:newName,plant,area});
+  // Update the codes inside; a code with its own different area keeps it.
+  equipmentList.filter(r=>String(r.folderId)===String(folderId)).forEach(r=>{
+    r.type=newName; r.plant=plant;
+    if(!r.area || r.area===oldArea) r.area=area;
+    if(r.section===oldArea) r.section=area;
+  });
+  saveStorage(); pasSaveFolders();
+  renderCalibModule(); renderSummaryModule(); renderCalendarModule();
+}
+const pasClosedGroups=new Set();
+function pasGroupFolders(folders,draw){
+  const groups=new Map(), loose=[];
+  folders.forEach(f=>{ const g=String(f.group||'').trim(); if(!g) loose.push(f); else groups.set(g,[...(groups.get(g)||[]),f]); });
+  return [...groups.keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).map(g=>
+    `<details data-group="${escapeAttr(g)}" ${pasClosedGroups.has(g)?'':'open'} ontoggle="this.open?pasClosedGroups.delete(this.dataset.group):pasClosedGroups.add(this.dataset.group)" class="mb-3 rounded-xl border border-sky-500/40 overflow-hidden"><summary class="cursor-pointer p-3 bg-sky-500/10 font-bold text-sm">🗂️ ${escapeHtml(g)} <span class="text-[10px] text-slate-400">${groups.get(g).length} folder${groups.get(g).length===1?'':'s'}</span></summary><div class="p-2">${groups.get(g).map(draw).join('')}</div></details>`
+  ).join('')+loose.map(draw).join('');
+}
+function pasAskGroup(current){
+  const names=[...new Set(PAS_CAL_FOLDERS.map(f=>String(f.group||'').trim()).filter(Boolean))];
+  const typed=prompt('Put into which main folder? Type a new name to create it, or leave blank for none.'+(names.length?'\nExisting: '+names.join(', '):''),current||'Plant 1');
+  if(typed===null) return null;
+  return names.find(n=>n.toLowerCase()===typed.trim().toLowerCase())||typed.trim();
+}
+function moveInstrumentFolder(folderId){
+  if(!isAdminUser()) return;
+  const folder=PAS_CAL_FOLDERS.find(f=>String(f.id)===String(folderId)); if(!folder) return;
+  const group=pasAskGroup(folder.group); if(group===null) return;
+  folder.group=group; pasClosedGroups.delete(group);
+  pasSaveFolders(); renderCalibModule();
+}
+function copyInstrumentFolder(folderId){
+  if(!isAdminUser()) return;
+  const folder=PAS_CAL_FOLDERS.find(f=>String(f.id)===String(folderId)); if(!folder) return;
+  const group=pasAskGroup(folder.group); if(group===null) return;
+  const taken=n=>PAS_CAL_FOLDERS.some(f=>normalizePlant(f.plant)===normalizePlant(folder.plant)&&String(f.name).toLowerCase()===n.toLowerCase());
+  let name=folder.name+' (copy)', i=2; while(taken(name)) name=`${folder.name} (copy ${i++})`;
+  const copy={...folder,id:'fld_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name,group};
+  PAS_CAL_FOLDERS.push(copy); pasClosedGroups.delete(group);
+  // Codes and areas only. Calibration history stays with the original.
+  const base=Date.now()*1000;
+  equipmentList.filter(r=>String(r.folderId)===String(folderId)).forEach((r,n)=>equipmentList.push({id:base+n,folderId:copy.id,plant:r.plant,type:name,area:r.area||'',code:r.code||'',pr:'',po:'',calibrationCycles:[],externalCalibrations:[],internalCalibrations:[]}));
+  saveStorage(); pasSaveFolders();
+  renderCalibModule(); renderSummaryModule(); renderCalendarModule();
+}
 function deleteInstrumentFolder(folderId){
   if(!isAdminUser()) return;
   const folder=PAS_CAL_FOLDERS.find(f=>String(f.id)===String(folderId));
@@ -7274,8 +7330,12 @@ function pasFilterFolders(){
   host.querySelectorAll('details[id^="pas-folder-"]').forEach(d=>{
     const id=d.id.slice('pas-folder-'.length), f=PAS_CAL_FOLDERS.find(x=>String(x.id)===id)||{};
     const codes=equipmentList.filter(r=>String(r.folderId)===id).map(r=>r.code||'');
-    const match=!q||[f.name,f.plant,f.area,...codes].join(' ').toLowerCase().includes(q);
+    const match=!q||[f.name,f.plant,f.area,f.group,...codes].join(' ').toLowerCase().includes(q);
     d.style.display=match?'':'none'; total++; if(match)shown++;
+  });
+  host.querySelectorAll('details[data-group]').forEach(g=>{
+    const any=[...g.querySelectorAll('details[id^="pas-folder-"]')].some(d=>d.style.display!=='none');
+    g.style.display=any?'':'none'; if(q&&any) g.open=true;
   });
   const count=document.getElementById('folder-search-count');
   if(count) count.textContent=q?(shown?`${shown} of ${total} folders`:'No folder matches'):'';
@@ -7342,7 +7402,7 @@ function renderCalibrationMonthMatrix(records){
   const year=yearSelect.value, months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
   const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
   const openIds=new Set([...host.querySelectorAll('details[open]')].map(d=>d.id));
-  host.innerHTML=folders.map(f=>{
+  host.innerHTML=pasGroupFolders(folders,f=>{
     const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
     const rows=list.map((r,i)=>{
       const cells=months.map((m,mi)=>{
@@ -7353,8 +7413,8 @@ function renderCalibrationMonthMatrix(records){
       }).join('');
       return `<tr>${isAdminUser()?`<td class="border border-slate-700/70 p-2 text-center"><input type="checkbox" class="pas-copy-box w-4 h-4" value="${escapeAttr(r.id)}" ${pasCopySelected.has(String(r.id))?'checked':''} ${String(r.code||'').trim()?'':'disabled title="Enter a code first"'} onchange="pasToggleCopy(this.value,this.checked)"></td>`:''}<td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${escapeHtml(r.area||f.area||'')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold whitespace-nowrap">Copy to ticked</button> <button type="button" onclick="pasDeleteRow('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-red-500/15 text-red-300 text-[9px] font-bold whitespace-nowrap">Delete</button>`:''}</td></tr>`;
     }).join('');
-    return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr>${isAdminUser()?'<th class="border border-slate-700 px-2 py-2"><input type="checkbox" class="w-4 h-4" title="Select all codes" onchange="pasToggleCopyAll(this)"></th>':''}<th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="17" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}${pasCopyNote?.folderId===f.id?`<p class="text-[11px] text-emerald-400 mt-2">${escapeHtml(pasCopyNote.text)}</p>`:''}<p class="text-[10px] text-slate-400 mt-2">To copy: tick one or more codes, then press “Copy to ticked” on the row you want to copy from.</p><p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
-  }).join('')||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
+    return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();editInstrumentFolder('${escapeAttr(f.id)}')" class="ml-1 px-2 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold hover:bg-sky-500/25" title="Edit folder name, plant and area"><i class="fa-solid fa-pen mr-1"></i>Edit Folder</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();moveInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-folder-open mr-1"></i>Move</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();copyInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-copy mr-1"></i>Copy</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr>${isAdminUser()?'<th class="border border-slate-700 px-2 py-2"><input type="checkbox" class="w-4 h-4" title="Select all codes" onchange="pasToggleCopyAll(this)"></th>':''}<th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="17" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}${pasCopyNote?.folderId===f.id?`<p class="text-[11px] text-emerald-400 mt-2">${escapeHtml(pasCopyNote.text)}</p>`:''}<p class="text-[10px] text-slate-400 mt-2">To copy: tick one or more codes, then press “Copy to ticked” on the row you want to copy from.</p><p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
+  })||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
   host.querySelectorAll('details').forEach(d=>{ if(openIds.has(d.id)) d.open=true; });
   pasFilterFolders();
 }
