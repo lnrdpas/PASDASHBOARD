@@ -7557,12 +7557,25 @@ function calibEntries(rec){
   const box=document.createElement('div'); box.className='view-switch';
   box.innerHTML='<button type="button" class="on">Dashboard</button><button type="button">Report Summary</button>';
   const [dash,report]=box.children;
-  const show=isReport=>{
+  // Each page remembers its own view, so switching one does not affect the others.
+  const reportPages=new Set();
+  const current=()=>app.querySelector('main>section:not(.hidden)')?.id.replace('module-','')||'summary';
+  const apply=mod=>{
+    const isReport=reportPages.has(mod);
     app.classList.toggle('report-view',isReport);
     dash.classList.toggle('on',!isReport); report.classList.toggle('on',isReport);
+  };
+  const show=isReport=>{
+    reportPages[isReport?'add':'delete'](current()); apply(current());
     window.scrollTo(0,0); window.dispatchEvent(new Event('resize'));
   };
   dash.onclick=()=>show(false); report.onclick=()=>show(true);
+  const openPage=window.switchModule;
+  window.switchModule=function(mod){
+    apply(mod); const result=openPage.apply(this,arguments);
+    apply(current()); window.dispatchEvent(new Event('resize'));
+    return result;
+  };
   nav.after(box);
 })();
 </script>
@@ -7750,7 +7763,7 @@ html.pas-capture .report-box button{visibility:hidden}
 
   btn.onclick=async()=>{
     const open=[...PAGES,'calendar'].find(m=>!document.getElementById('module-'+m)?.classList.contains('hidden'))||'summary';
-    const report=app.classList.contains('report-view'), scroll=window.scrollY;
+    const scroll=window.scrollY;
     btn.disabled=true; btn.textContent='Preparing…';
     try{
       for(const lib of LIBS) await load(lib);
@@ -7763,7 +7776,7 @@ html.pas-capture .report-box button{visibility:hidden}
         switchModule(mod); window.scrollTo(0,0); await wait(1500);
         btn.textContent=`Capturing ${mod}…`;
         out.newPage();
-        const box=section.querySelector('.report-box');
+        const box=section.querySelector('.report-box'), report=app.classList.contains('report-view');
         // Same choice as Save PDF: Report Summary if that view is open, otherwise the dashboard.
         if(report){ if(box) out.add(await shot(box)); }
         else if(mod==='summary') out.fit(await shot(section));
