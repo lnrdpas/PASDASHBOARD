@@ -7693,7 +7693,7 @@ html.pas-capture .report-box button{visibility:hidden}
 </style>
 <script id="pas-presentation">
 (function(){
-  const PAGES=['summary','calibration','uptime','calendar','projects'];
+  const PAGES=['summary','calibration','uptime','projects']; // Calib Calendar is left out
   const LIBS=[['PptxGenJS','https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js'],['html2canvas','https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js']];
   const app=document.getElementById('app-content'); if(!app) return;
   const btn=document.createElement('button');
@@ -7710,9 +7710,13 @@ html.pas-capture .report-box button{visibility:hidden}
 
   async function shot(el){
     const canvas=await window.html2canvas(el,{scale:1.6,backgroundColor:'#0f172a',useCORS:true,logging:false,ignoreElements:skip});
-    // Places where a tall block may be cut without splitting a row or card.
-    const top=el.getBoundingClientRect().top, k=canvas.height/el.getBoundingClientRect().height;
-    const cuts=[...el.querySelectorAll('tr,details,.rounded-xl,.rounded-2xl,.report-grid,h5')].map(n=>Math.round((n.getBoundingClientRect().bottom-top)*k)).sort((a,b)=>a-b);
+    // A cut is allowed only where it passes through no row, card or chart.
+    const box=el.getBoundingClientRect(), k=canvas.height/box.height;
+    const whole=[el,...el.querySelectorAll('*')].filter(n=>n.matches('tr,details:not([open]),summary,h5,.report-grid,.has-print-chart,.chart-box-container,canvas')
+        ||(n.parentElement&&getComputedStyle(n.parentElement).display==='grid'))
+      .map(n=>{const r=n.getBoundingClientRect(); return [Math.round((r.top-box.top)*k),Math.round((r.bottom-box.top)*k)];})
+      .filter(([t,bt])=>bt>t&&bt-t<canvas.width*0.45); // anything near a full slide may be split
+    const cuts=[...new Set(whole.map(x=>x[1]))].filter(y=>!whole.some(([t,bt])=>y>t+2&&y<bt-2)).sort((a,b)=>a-b);
     return {canvas,cuts};
   }
   function deck(pptx){
@@ -7727,6 +7731,7 @@ html.pas-capture .report-box button{visibility:hidden}
       },
       // Stack blocks down the slide, starting a new one when the next does not fit.
       add({canvas,cuts}){
+        if(canvas.height*W/canvas.width>H && canvas.height*W/canvas.width<=H*1.3) return this.fit({canvas});
         const k=W/canvas.width; let from=0;
         while(from<canvas.height-2){
           const rest=(canvas.height-from)*k;
@@ -7744,7 +7749,7 @@ html.pas-capture .report-box button{visibility:hidden}
   }
 
   btn.onclick=async()=>{
-    const open=PAGES.find(m=>!document.getElementById('module-'+m)?.classList.contains('hidden'))||'summary';
+    const open=[...PAGES,'calendar'].find(m=>!document.getElementById('module-'+m)?.classList.contains('hidden'))||'summary';
     const report=app.classList.contains('report-view'), scroll=window.scrollY;
     btn.disabled=true; btn.textContent='Preparing…';
     try{
