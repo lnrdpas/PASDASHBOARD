@@ -7683,114 +7683,92 @@ function calibEntries(rec){
 })();
 </script>
 <style media="print">#pas-ppt-btn{display:none!important}</style>
+<style>
+/* Applied only while slides are being captured. */
+html.pas-capture [class*="max-h-"]{max-height:none!important;overflow:visible!important}
+html.pas-capture .sticky{position:static!important}
+html.pas-capture img{display:inline-block}
+html.pas-capture #app-content main *{animation:none!important;transition:none!important}
+html.pas-capture .report-box button{visibility:hidden}
+</style>
 <script id="pas-presentation">
 (function(){
-  const PAGES=[['summary','Executive Summary'],['calibration','Calibration'],['uptime','Uptime & Downtime'],['calendar','Calendar'],['projects','Automation Projects']];
-  const LIB='https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
+  const PAGES=['summary','calibration','uptime','calendar','projects'];
+  const LIBS=[['PptxGenJS','https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js'],['html2canvas','https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js']];
   const app=document.getElementById('app-content'); if(!app) return;
   const btn=document.createElement('button');
   btn.id='pas-ppt-btn'; btn.type='button'; btn.textContent='📊 Generate PPT';
   btn.style.cssText='position:fixed;left:14px;bottom:14px;z-index:40;background:#2563eb;color:#fff;border-radius:999px;padding:10px 16px;font-weight:700;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.4)';
   app.appendChild(btn);
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
-  const load=()=>window.PptxGenJS?Promise.resolve():new Promise((ok,fail)=>{const t=document.createElement('script');t.src=LIB;t.onload=ok;t.onerror=()=>{t.remove();fail(new Error('Could not load the PowerPoint library. Check your internet connection.'));};document.head.appendChild(t);});
-  const text=el=>(el?.textContent||'').trim();
+  const load=([name,src])=>window[name]?Promise.resolve():new Promise((ok,fail)=>{const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=()=>{t.remove();fail(new Error('Could not load a required library. Check your internet connection.'));};document.head.appendChild(t);});
 
-  function slide(pptx,title,sub){
-    const s=pptx.addSlide(); s.background={color:'111A2E'};
-    s.addText(title,{x:0.4,y:0.25,w:12.5,h:0.5,fontSize:22,bold:true,color:'FFFFFF'});
-    if(sub) s.addText(sub,{x:0.4,y:0.75,w:12.5,h:0.3,fontSize:11,color:'94A3B8'});
-    return s;
+  // Slide size and margin in inches (16:9).
+  const SW=13.333, SH=7.5, M=0.3, W=SW-M*2, H=SH-M*2, GAP=0.14;
+  const skip=el=>el.matches('.no-print,.view-switch,#pas-ppt-btn');
+  const shown=el=>el.offsetHeight>0&&el.offsetWidth>0&&!skip(el);
+
+  async function shot(el){
+    const canvas=await window.html2canvas(el,{scale:1.6,backgroundColor:'#0f172a',useCORS:true,logging:false,ignoreElements:skip});
+    // Places where a tall block may be cut without splitting a row or card.
+    const top=el.getBoundingClientRect().top, k=canvas.height/el.getBoundingClientRect().height;
+    const cuts=[...el.querySelectorAll('tr,details,.rounded-xl,.rounded-2xl,.report-grid,h5')].map(n=>Math.round((n.getBoundingClientRect().bottom-top)*k)).sort((a,b)=>a-b);
+    return {canvas,cuts};
   }
-  function charts(section){
-    return [...section.querySelectorAll('canvas:not(.pareto-overlay-canvas)')].filter(c=>c.offsetWidth>40&&c.offsetHeight>40&&window.Chart?.getChart(c)).map(c=>{
-      const out=document.createElement('canvas'); out.width=c.width; out.height=c.height;
-      const g=out.getContext('2d'); g.fillStyle='#1e293b'; g.fillRect(0,0,c.width,c.height); g.drawImage(c,0,0);
-      const over=c.parentElement.querySelector('.pareto-overlay-canvas');
-      if(over&&over.width) g.drawImage(over,0,0,c.width,c.height);
-      const card=c.closest('.rounded-2xl,.rounded-xl');
-      return {data:out.toDataURL('image/png'),ratio:c.width/c.height,title:text(card?.querySelector('h3,h4'))};
-    });
-  }
-  function kpis(s,cards,y){
-    const list=cards.slice(0,8), per=Math.min(4,list.length);
-    list.forEach((m,n)=>{
-      const w=12.5/per, x=0.4+(n%per)*w;
-      s.addText([{text:m[0],options:{fontSize:11,color:'94A3B8',breakLine:true}},{text:m[1],options:{fontSize:24,bold:true,color:'FFFFFF'}}],{x,y:y+Math.floor(n/per)*1.0,w:w-0.15,h:0.9,fill:{color:'0B1120'},margin:6});
-    });
-    return y+Math.ceil(list.length/per)*1.0;
-  }
-  const short=(v,n)=>v.length>n?v.slice(0,n-1)+'…':v;
-  function bullets(s,title,items,x,y,w,h){
-    s.addText(title,{x,y,w,h:0.35,fontSize:14,bold:true,color:'93C5FD'});
-    s.addText(items.map(t=>({text:short(t,120),options:{bullet:true,breakLine:true}})),{x,y:y+0.45,w,h:h-0.45,fontSize:12,color:'E2E8F0',valign:'top',fit:'shrink'});
-  }
-  // Top rows of each report table, as short sentences.
-  function highlights(box){
-    const out=[];
-    box?.querySelectorAll('h5').forEach(h=>{
-      const rows=[...(h.nextElementSibling?.querySelectorAll('tbody tr')||[])];
-      if(!rows.length) return;
-      rows.slice(0,3).forEach(r=>out.push(`${text(h)}: ${[...r.children].slice(0,4).map(text).filter(Boolean).join(' · ')}`));
-      if(rows.length>3) out.push(`${text(h)}: ${rows.length-3} more in the dashboard`);
-    });
-    return out.slice(0,8);
-  }
-  function pageSlide(pptx,name,sub,cards,chart,points){
-    const s=slide(pptx,name,sub), y=kpis(s,cards,1.2)+0.15, h=7.2-y;
-    if(chart){
-      const w=Math.min(6.1,h*chart.ratio);
-      s.addImage({data:chart.data,x:0.4+(6.1-w)/2,y,w,h:w/chart.ratio});
-    }
-    if(points.length) bullets(s,'Highlights',points,chart?6.8:0.4,y,chart?6.1:12.5,h);
-  }
-  function projectSlide(pptx){
-    const list=window.__projectsReport?.list||[];
-    const line=p=>`${p.title} (${p.plant}) — ${Number(p.progress||0)}%. ${getProjectReportUpdate(p)}`;
-    const done=list.filter(p=>p.status==='Completed'), open=list.filter(p=>p.status!=='Completed');
-    [['Completed projects',done],['Ongoing and upcoming projects',open]].forEach(([title,group])=>{
-      if(!group.length) return;
-      const s=slide(pptx,title,`${group.length} project${group.length===1?'':'s'}`);
-      const items=group.slice(0,7).map(p=>`${p.status!=='Completed'?'['+(p.status||'Planning')+'] ':''}${line(p)}`);
-      if(group.length>7) items.push(`${group.length-7} more in the dashboard`);
-      bullets(s,'Latest updates',items.map(t=>t.replace(/(\d{4})-(\d{2})-(\d{2})/g,(a,y,m,d)=>new Date(y,m-1,d).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}))),0.4,1.3,12.5,5.8);
-    });
+  function deck(pptx){
+    let slide=null, y=M;
+    const fresh=()=>{ slide=pptx.addSlide(); slide.background={color:'0F172A'}; y=M; };
+    return {
+      newPage(){ slide=null; },
+      // One whole page on one slide, like the Executive Summary PDF.
+      fit({canvas}){
+        fresh(); const k=Math.min(W/canvas.width,H/canvas.height), w=canvas.width*k, h=canvas.height*k;
+        slide.addImage({data:canvas.toDataURL('image/png'),x:(SW-w)/2,y:(SH-h)/2,w,h}); slide=null;
+      },
+      // Stack blocks down the slide, starting a new one when the next does not fit.
+      add({canvas,cuts}){
+        const k=W/canvas.width; let from=0;
+        while(from<canvas.height-2){
+          const rest=(canvas.height-from)*k;
+          if(!slide||(y>M&&y+Math.min(rest,H)>M+H+0.01)) fresh();
+          let to=canvas.height;
+          if(rest>M+H-y){ const limit=from+(M+H-y)/k; to=cuts.filter(c=>c>from+80&&c<=limit).pop()||Math.floor(limit); }
+          const part=document.createElement('canvas'); part.width=canvas.width; part.height=to-from;
+          part.getContext('2d').drawImage(canvas,0,from,canvas.width,to-from,0,0,canvas.width,to-from);
+          slide.addImage({data:part.toDataURL('image/png'),x:M,y,w:W,h:part.height*k});
+          y+=part.height*k+GAP; from=to;
+          if(from<canvas.height-2) slide=null;
+        }
+      }
+    };
   }
 
   btn.onclick=async()=>{
-    const open=PAGES.find(([m])=>!document.getElementById('module-'+m)?.classList.contains('hidden'))?.[0]||'summary';
-    const wasReport=app.classList.contains('report-view');
+    const open=PAGES.find(m=>!document.getElementById('module-'+m)?.classList.contains('hidden'))||'summary';
+    const report=app.classList.contains('report-view'), scroll=window.scrollY;
     btn.disabled=true; btn.textContent='Preparing…';
     try{
-      await load();
+      for(const lib of LIBS) await load(lib);
       const pptx=new window.PptxGenJS(); pptx.layout='LAYOUT_WIDE';
-      const cover=pptx.addSlide(); cover.background={color:'0B1120'};
-      const now=new Date();
-      cover.addText('Plant Operations & Automation Report',{x:0.8,y:2.4,w:11.7,h:1,fontSize:36,bold:true,color:'FFFFFF'});
-      cover.addText(now.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}),{x:0.8,y:3.5,w:11.7,h:0.5,fontSize:18,color:'93C5FD'});
-      app.classList.remove('report-view');
-      const overview=pptx.addSlide(); overview.background={color:'111A2E'};
-      overview.addText('At a Glance',{x:0.4,y:0.25,w:12.5,h:0.5,fontSize:22,bold:true,color:'FFFFFF'});
-      const glance=[], attention=[];
-      for(const [mod,name] of PAGES){
+      const out=deck(pptx);
+      document.documentElement.classList.add('pas-capture');
+      for(const mod of PAGES){
         const section=document.getElementById('module-'+mod);
         if(!section||!isPageAllowed(mod)) continue; // only pages this account may view
-        btn.textContent='Preparing '+name+'…';
-        switchModule(mod); await wait(1200);
+        switchModule(mod); window.scrollTo(0,0); await wait(1500);
+        btn.textContent=`Capturing ${mod}…`;
+        out.newPage();
         const box=section.querySelector('.report-box');
-        const cards=[...(box?.querySelectorAll('.report-grid>div')||[])].map(d=>[text(d.firstElementChild),text(d.lastElementChild)]);
-        if(cards.length) glance.push([name,cards.slice(0,3).map(c=>`${c[0]}: ${c[1]}`).join('   |   ')]);
-        cards.forEach(([label,value])=>{ if(/overdue|on hold|past target|pending/i.test(label)&&parseFloat(value)>0) attention.push(`${name}: ${label} — ${value}`); });
-        pageSlide(pptx,name,text(box?.querySelector('p')),cards,charts(section)[0],highlights(box));
-        if(mod==='projects') projectSlide(pptx);
+        // Same choice as Save PDF: Report Summary if that view is open, otherwise the dashboard.
+        if(report){ if(box) out.add(await shot(box)); }
+        else if(mod==='summary') out.fit(await shot(section));
+        else for(const el of [...section.children].filter(el=>el!==box&&shown(el))) out.add(await shot(el));
       }
-      glance.forEach(([name,line],n)=>overview.addText([{text:name,options:{fontSize:15,bold:true,color:'93C5FD',breakLine:true}},{text:line,options:{fontSize:13,color:'FFFFFF'}}],{x:0.4,y:1.05+n*1.2,w:12.5,h:1.05,fill:{color:'0B1120'},margin:8}));
-      const end=slide(pptx,'Items Needing Attention');
-      bullets(end,'For discussion',attention.length?attention.slice(0,12):['No overdue, pending or on-hold items in the current view.'],0.4,1.2,12.5,5.9);
-      await pptx.writeFile({fileName:`PAS_Report_${now.toISOString().slice(0,10)}.pptx`});
+      await pptx.writeFile({fileName:`PAS_Report_${new Date().toISOString().slice(0,10)}.pptx`});
     }catch(e){ console.error(e); alert('Could not create the presentation. '+e.message); }
     finally{
-      switchModule(open); app.classList.toggle('report-view',wasReport);
+      document.documentElement.classList.remove('pas-capture');
+      switchModule(open); window.scrollTo(0,scroll);
       btn.disabled=false; btn.textContent='📊 Generate PPT';
     }
   };
