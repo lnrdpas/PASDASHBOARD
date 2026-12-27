@@ -2029,6 +2029,10 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                                 <option value="Completed" class="bg-slate-800">Completed</option>
                             </select>
                         </div>
+                        <div class="flex items-center gap-2 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
+                            <i class="fa-solid fa-magnifying-glass text-slate-400"></i>
+                            <input type="text" id="projects-title-search" oninput="renderProjectsModule()" placeholder="Search project title..." aria-label="Search project title" class="w-52 bg-transparent text-white focus:outline-none">
+                        </div>
                         <button onclick="downloadModuleExcel('projects')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-lg shadow-emerald-600/20">
                             <i class="fa-solid fa-file-excel"></i> Excel (.xlsx)
                         </button>
@@ -6750,11 +6754,13 @@ function calcCalib(list, dateType='all', dateValue='') {
             const toFilter = document.getElementById("projects-date-to")?.value || '';
             const dateText = type === 'YEAR' ? `Year: ${yearFilter}` : type === 'MONTH' ? `Month: ${monthFilter || '—'}` : type === 'RANGE' ? `Range: ${fromFilter || '—'} to ${toFilter || '—'}` : 'All Dates';
             const statusFilter = document.getElementById("projects-status-filter")?.value || 'ALL';
-            const filterText = statusFilter === 'ALL' ? dateText : `${dateText} • Status: ${statusFilter}`;
+            const titleSearch = (document.getElementById("projects-title-search")?.value || '').trim().toLowerCase();
+            const filterText = dateText + (statusFilter === 'ALL' ? '' : ` • Status: ${statusFilter}`) + (titleSearch ? ` • Title: ${titleSearch}` : '');
             document.getElementById("projects-chart-year-badge").innerText = filterText;
 
             const filtered = projectsList.filter(pr => {
                 if (currentPlant !== "ALL" && normalizePlant(pr.plant) !== normalizePlant(currentPlant)) return false;
+                if (titleSearch && !String(pr.title || '').toLowerCase().includes(titleSearch)) return false;
                 if (statusFilter !== 'ALL' && String(pr.status || 'Planning').trim() !== statusFilter) return false;
                 const d = String(pr.date || '').slice(0,10);
                 if (type === 'YEAR' && yearFilter !== 'ALL' && !d.startsWith(yearFilter)) return false;
@@ -7048,7 +7054,8 @@ function calcCalib(list, dateType='all', dateValue='') {
                 wsData = [["Plant", "Project Title", "Lead Engineer", "Target Date", "Progress %", "Status", "Milestones"]];
                 projectsList.forEach(pr => {
                     const st = document.getElementById("projects-status-filter")?.value || 'ALL';
-                    if ((currentPlant === "ALL" || pr.plant === currentPlant) && (st === 'ALL' || String(pr.status || 'Planning').trim() === st)) {
+                    if ((currentPlant === "ALL" || pr.plant === currentPlant) && (st === 'ALL' || String(pr.status || 'Planning').trim() === st)
+                        && String(pr.title || '').toLowerCase().includes((document.getElementById("projects-title-search")?.value || '').trim().toLowerCase())) {
                         wsData.push([pr.plant, pr.title, pr.lead, pr.date, `${pr.progress}%`, pr.status, pr.notes]);
                     }
                 });
