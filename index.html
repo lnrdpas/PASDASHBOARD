@@ -1135,6 +1135,24 @@ body{background:#0b1120!important}
 }
 </style>
 <style media="print">html:not(.pdf-report) .report-box,.view-switch,#cloud-sync-status{display:none!important}</style>
+<style id="report-status-badges">
+.report-box .st{display:inline-block;white-space:nowrap;border:1px solid currentColor;border-radius:999px;padding:1px 8px;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.report-box .st::before,.report-box [class*="dot-"]::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px}
+html body .report-box .st-blue,html body .report-box .dot-blue::before{color:#60a5fa!important}
+html body .report-box .dot-blue::before{background:#60a5fa!important}
+html body .report-box .st-amber,html body .report-box .dot-amber::before{color:#fbbf24!important}
+html body .report-box .dot-amber::before{background:#fbbf24!important}
+html body .report-box .st-purple,html body .report-box .dot-purple::before{color:#c084fc!important}
+html body .report-box .dot-purple::before{background:#c084fc!important}
+html body .report-box .st-red,html body .report-box .dot-red::before{color:#f87171!important}
+html body .report-box .dot-red::before{background:#f87171!important}
+html body .report-box .st-green,html body .report-box .dot-green::before{color:#34d399!important}
+html body .report-box .dot-green::before{background:#34d399!important}
+html body .report-box .st-orange,html body .report-box .dot-orange::before{color:#fb923c!important}
+html body .report-box .dot-orange::before{background:#fb923c!important}
+html body .report-box .st-gray,html body .report-box .dot-gray::before{color:#94a3b8!important}
+html body .report-box .dot-gray::before{background:#94a3b8!important}
+</style>
 <style id="pdf-report-summary" media="print">
 html.pdf-report #app-content main>section{display:block!important;height:auto!important;zoom:1!important}
 html.pdf-report #app-content main>section>*{display:none!important}
@@ -6804,7 +6822,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             const dateText = type === 'YEAR' ? `Year: ${yearFilter}` : type === 'MONTH' ? `Month: ${monthFilter || '—'}` : type === 'RANGE' ? `Range: ${fromFilter || '—'} to ${toFilter || '—'}` : 'All Dates';
             const statusFilter = document.getElementById("projects-status-filter")?.value || 'ALL';
             const titleSearch = (document.getElementById("projects-title-search")?.value || '').trim().toLowerCase();
-            const filterText = dateText + (statusFilter === 'ALL' ? '' : ` • Status: ${statusFilter}`) + (titleSearch ? ` • Title: ${titleSearch}` : '');
+            const filterText = dateText + ` • Status: ${statusFilter === 'ALL' ? 'All Status' : statusFilter}` + (titleSearch ? ` • Title: ${titleSearch}` : '');
             document.getElementById("projects-chart-year-badge").innerText = filterText;
 
             const filtered = projectsList.filter(pr => {
@@ -7358,8 +7376,11 @@ function calibEntries(rec){
   const plantName=()=>currentPlant==='ALL'?'All Plants':currentPlant;
   const inPlant=x=>currentPlant==='ALL'||normalizePlant(x.plant)===normalizePlant(currentPlant);
   const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+  const STATUS={'In Progress':'blue','Planning':'amber','Pending':'purple','On Hold':'red','Completed':'green','OVERDUE':'red','PENDING':'amber','OVERDUE, DONE':'orange','DONE':'green','STSOK':'blue','NA':'gray','NO SCHED':'gray'};
+  const TILE={'in progress':'blue','planning':'amber','pending':'purple','on hold':'red','completed':'green','past target date':'orange','overdue':'red','done':'green'};
+  const badge=c=>STATUS[c]?`<span class="st st-${STATUS[c]}">${h(c)}</span>`:h(c);
   const table=(head,rows,empty)=>rows.length
-    ?`<div style="overflow-x:auto"><table><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td${/^(\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?|\d+%|[\d.]+ hrs|Plant \\d+|PreMix|In Progress|On Hold|Completed|Planning|Pending|OVERDUE|PENDING|OVERDUE, DONE)$/.test(String(c??''))?' style="white-space:nowrap"':''}>${h(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    ?`<div style="overflow-x:auto"><table><thead><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td${/^(\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?|\d+%|[\d.]+ hrs|Plant \\d+|PreMix|In Progress|On Hold|Completed|Planning|Pending|OVERDUE|PENDING|OVERDUE, DONE)$/.test(String(c??''))?' style="white-space:nowrap"':''}>${badge(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
     :`<p style="color:#94a3b8">${empty}</p>`;
   function panel(module,title,period,metrics,sections){
     const section=$('module-'+module); if(!section) return;
@@ -7368,7 +7389,7 @@ function calibEntries(rec){
     box.innerHTML=`<div style="display:flex;justify-content:space-between;gap:.75rem;flex-wrap:wrap;align-items:center">
         <div><h4>${title} — Report Summary</h4><p style="color:#94a3b8">${h(plantName())} · ${h(period)} · As of ${today()}</p></div>
         <button type="button">Copy summary</button></div>
-      <div class="report-grid">${metrics.map(m=>`<div><span>${m[0]}</span><b>${h(m[1])}</b></div>`).join('')}</div>
+      <div class="report-grid">${metrics.map(m=>`<div><span class="${TILE[String(m[0]).toLowerCase()]?'dot-'+TILE[String(m[0]).toLowerCase()]:''}">${m[0]}</span><b>${h(m[1])}</b></div>`).join('')}</div>
       ${sections.map(x=>`<h5>${x[0]}</h5>${x[1]}`).join('')}`;
     const btn=box.querySelector('button');
     btn.onclick=async()=>{
