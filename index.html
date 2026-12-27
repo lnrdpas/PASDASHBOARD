@@ -7670,6 +7670,13 @@ function calibEntries(rec){
     if(root.nodeType!==1) return;
     const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT); let n; while((n=w.nextNode())) fix(n);
   }
+  // Chart text is drawn on canvas, so format its labels and legend names too.
+  const txt=v=>typeof v==='string'?nice(v):v;
+  window.Chart?.register({id:'pasLongDates',beforeUpdate(chart){
+    const data=chart.config.data;
+    if(data.labels) data.labels=data.labels.map(txt);
+    data.datasets?.forEach(d=>{ if(d.label) d.label=txt(d.label); });
+  }});
   walk(document.body);
   new MutationObserver(list=>list.forEach(m=>m.type==='characterData'?fix(m.target):m.addedNodes.forEach(walk)))
     .observe(document.body,{childList:true,subtree:true,characterData:true});
