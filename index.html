@@ -6732,7 +6732,10 @@ function calcCalib(list, dateType='all', dateValue='') {
         }
 
         function renderProjectTimeline(pr) {
-            const timeline = ensureProjectTimeline(pr).slice().sort((a,b) => String(a.start||'').localeCompare(String(b.start||'')));
+            // Completed, then In Progress, then the rest; by date inside each group, undated last.
+            const stepRank = x => ({'completed':0,'in progress':1})[String(x.status||'').trim().toLowerCase()] ?? 2;
+            const stepDate = x => String(x.start || x.end || '9999');
+            const timeline = ensureProjectTimeline(pr).slice().sort((a,b) => stepRank(a) - stepRank(b) || stepDate(a).localeCompare(stepDate(b)));
             if (!timeline.length) return `<div class="text-xs text-slate-500 italic">No timeline steps yet. Edit the project to add milestones.</div>`;
             const rows = timeline.map((step, idx) => `
                 <div class="relative pl-7 pb-3">
