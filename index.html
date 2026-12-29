@@ -2074,6 +2074,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             <i class="fa-solid fa-magnifying-glass text-slate-400"></i>
                             <input type="text" id="projects-title-search" oninput="renderProjectsModule()" placeholder="Search project title..." aria-label="Search project title" class="w-52 bg-transparent text-white focus:outline-none">
                         </div>
+                        <button type="button" onclick="openTimelinePdfPicker()" class="no-print px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold"><i class="fa-solid fa-timeline mr-1"></i>Timeline PDF</button>
                         <button onclick="downloadModuleExcel('projects')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-lg shadow-emerald-600/20">
                             <i class="fa-solid fa-file-excel"></i> Excel (.xlsx)
                         </button>
@@ -7812,6 +7813,84 @@ html.pas-capture #module-calibration>:first-child button{visibility:hidden}
       switchModule(open); window.scrollTo(0,scroll);
       btn.disabled=false; btn.textContent='📊 Generate PPT';
     }
+  };
+})();
+</script>
+<script id="timeline-pdf">
+(function(){
+  const LIB='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const day=v=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(v||''));return m?`${MONTHS[m[2]-1]} ${+m[3]}, ${m[1]}`:'-';};
+  // The built-in PDF font has no curly quotes, long dashes or arrows.
+  const clean=v=>String(v??'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/→/g,'to').replace(/(\d{4})-(\d{2})-(\d{2})/g,a=>day(a));
+  const COLOR={'completed':[5,150,105],'in progress':[37,99,235],'pending':[180,110,0]};
+  const rank=s=>({'completed':0,'in progress':1})[String(s.status||'').trim().toLowerCase()]??2;
+  const when=s=>String(s.start||s.end||'9999');
+  const load=()=>window.jspdf?Promise.resolve():new Promise((ok,fail)=>{const t=document.createElement('script');t.src=LIB;t.onload=ok;t.onerror=()=>{t.remove();fail(new Error('Check your internet connection.'));};document.head.appendChild(t);});
+
+  async function build(projects){
+    await load();
+    const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4'}), L=14, W=182, BOTTOM=282;
+    let y=0;
+    const write=(text,x,w,size,style,color)=>{
+      pdf.setFont('helvetica',style||'normal'); pdf.setFontSize(size); pdf.setTextColor(...(color||[30,41,59]));
+      const lines=pdf.splitTextToSize(clean(text),w); pdf.text(lines,x,y); return lines.length*size*0.45;
+    };
+    const cols=[[L,10,'No.'],[L+10,78,'Step'],[L+90,34,'Start'],[L+126,34,'End'],[L+162,20,'Status']];
+    const header=()=>{
+      pdf.setFillColor(30,41,59); pdf.rect(L,y-5,W,8,'F');
+      cols.forEach(([x,w,t])=>write(t,x+1.5,w,9,'bold',[255,255,255])); y+=8;
+    };
+    projects.forEach((pr,n)=>{
+      if(n) pdf.addPage(); y=18;
+      y+=write('PROJECT TIMELINE REPORT',L,W,9,'bold',[37,99,235])+3;
+      y+=write(pr.title,L,W,15,'bold')+3;
+      [`Plant: ${pr.plant||'-'}     Lead: ${pr.lead||'-'}`,`Status: ${pr.status||'Planning'}     Progress: ${Number(pr.progress||0)}%     Target: ${day(pr.date)}`].forEach(t=>y+=write(t,L,W,10)+1.5);
+      const latest=getProjectLatestUpdate(pr)||pr.notes;
+      if(latest){ y+=3; y+=write('Latest update',L,W,10,'bold')+1; y+=write(latest,L,W,10)+1; }
+      y+=8;
+      const steps=ensureProjectTimeline(pr).slice().sort((a,b)=>rank(a)-rank(b)||when(a).localeCompare(when(b)));
+      if(!steps.length){ write('No timeline steps yet.',L,W,10,'italic',[100,116,139]); return; }
+      header();
+      steps.forEach((s,i)=>{
+        pdf.setFontSize(9); pdf.setFont('helvetica','normal');
+        const h=Math.max(8,pdf.splitTextToSize(clean(s.name||'Unnamed step'),75).length*4.1+4);
+        if(y+h-5>BOTTOM){ pdf.addPage(); y=18; y+=write(pr.title+' (continued)',L,W,10,'bold')+6; header(); }
+        write(String(i+1),L+1.5,8,9); write(s.name||'Unnamed step',L+11.5,75,9);
+        write(day(s.start),L+91.5,34,9); write(day(s.end),L+127.5,34,9);
+        write(s.status||'Pending',L+163.5,20,8,'bold',COLOR[String(s.status||'pending').trim().toLowerCase()]);
+        pdf.setDrawColor(203,213,225); pdf.line(L,y+h-5.5,L+W,y+h-5.5); y+=h;
+      });
+    });
+    const pages=pdf.getNumberOfPages();
+    for(let i=1;i<=pages;i++){ pdf.setPage(i); y=290; write(`Generated ${day(new Date().toLocaleDateString('en-CA'))}     Page ${i} of ${pages}`,L,W,8,'normal',[100,116,139]); }
+    const name=projects.length===1?String(projects[0].title||'Project').replace(/[^\w\- ]+/g,'').trim().slice(0,60):`${projects.length}_Projects`;
+    pdf.save(`Timeline_${name}.pdf`);
+  }
+
+  window.openTimelinePdfPicker=function(){
+    const list=(window.__projectsReport?.list||[]).slice();
+    if(!list.length) return alert('No projects match the current filters.');
+    const wrap=document.createElement('div');
+    wrap.className='no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4';
+    wrap.innerHTML='<div class="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-800 p-5 text-slate-200"><h3 class="font-bold text-white mb-3">Timeline PDF: choose projects</h3><label class="flex gap-2 text-xs font-bold pb-2 border-b border-slate-700"><input type="checkbox" data-all> Select all</label><div data-list class="max-h-72 overflow-y-auto py-2 space-y-2"></div><div class="flex justify-end gap-2 pt-3"><button type="button" data-cancel class="px-4 py-2 rounded-xl bg-slate-700 text-xs font-bold">Cancel</button><button type="button" data-ok class="px-4 py-2 rounded-xl bg-cyan-600 text-white text-xs font-bold">Save PDF</button></div></div>';
+    const q=sel=>wrap.querySelector(sel);
+    list.forEach((pr,i)=>{
+      const row=document.createElement('label'); row.className='flex gap-2 text-xs cursor-pointer';
+      const box=document.createElement('input'); box.type='checkbox'; box.value=i;
+      const text=document.createElement('span'); text.textContent=`${pr.title} (${pr.plant}, ${pr.status||'Planning'})`;
+      row.append(box,text); q('[data-list]').appendChild(row);
+    });
+    const boxes=()=>[...q('[data-list]').querySelectorAll('input')];
+    q('[data-all]').onchange=e=>boxes().forEach(b=>b.checked=e.target.checked);
+    q('[data-cancel]').onclick=()=>wrap.remove();
+    q('[data-ok]').onclick=async()=>{
+      const chosen=boxes().filter(b=>b.checked).map(b=>list[+b.value]);
+      if(!chosen.length) return alert('Tick at least one project.');
+      try{ await build(chosen); wrap.remove(); }
+      catch(e){ console.error(e); alert('Could not create the PDF. '+e.message); }
+    };
+    document.body.appendChild(wrap);
   };
 })();
 </script>
