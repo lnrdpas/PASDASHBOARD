@@ -8168,8 +8168,10 @@ pasPerPlantView({on:false,prefix:'uptime',scope:'uptime',titleId:'dt-pareto-titl
   const LOOK={'DONE':['Done',[209,250,229]],'OVERDUE, DONE':['Late',[255,237,213]],'OVERDUE':['Overdue',[254,226,226]],'PENDING':['Pending',[254,243,199]],'STSOK':['OK',[219,234,254]]};
   const clean=v=>String(v??'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-');
   const load=()=>window.jspdf?Promise.resolve():new Promise((ok,fail)=>{const t=document.createElement('script');t.src=LIB;t.onload=ok;t.onerror=()=>{t.remove();fail(new Error('Check your internet connection.'));};document.head.appendChild(t);});
+  // Match the on-screen Calibration Tracker order exactly. Do not alphabetize
+  // equipment codes in PDF export; pasOrder is the saved drag-and-drop order.
   const recordsOf=f=>equipmentList.filter(r=>String(r.folderId)===String(f.id))
-    .sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
+    .sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
 
   // Entries of one code in one month, same matching rule as the schedule on screen.
   function entries(record,year,month){
