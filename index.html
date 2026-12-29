@@ -5505,7 +5505,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                         <span class="group-number text-[10px] font-bold text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded px-2 py-0.5">Calibration Group</span>
-                        <span class="text-[9px] text-slate-500">Each equipment code has its own Area / Section. Drag codes to arrange their masterlist order.</span>
+                        <span class="text-[9px] text-slate-500">Each equipment code has its own editable Area / Section in the table. Drag the ☰ handle to arrange the masterlist order.</span>
                     </div>
                     <button type="button" onclick="removeCalibrationGroup(this)" class="text-red-400 hover:text-red-300 px-1.5" title="Remove group"><i class="fa-solid fa-trash-can text-[10px]"></i></button>
                 </div>
@@ -7283,8 +7283,14 @@ function pasLoadFolders(){
     }
     if(r.folderId!==f.id){ r.folderId=f.id; migrated=true; }
   });
+  // Seed a persistent per-folder order from the current masterlist sequence.
+  let orderMigrated=false;
+  PAS_CAL_FOLDERS.forEach(f=>{
+    const folderRows=(equipmentList||[]).filter(r=>String(r.folderId)===String(f.id));
+    folderRows.forEach((r,i)=>{ if(r.pasOrder===undefined || r.pasOrder===null || r.pasOrder===''){ r.pasOrder=i; orderMigrated=true; } });
+  });
   pasSaveFolders();
-  if(migrated && typeof saveStorage==='function') saveStorage();
+  if((migrated||orderMigrated) && typeof saveStorage==='function') saveStorage();
 }
 function pasSaveFolders(){
   try {
@@ -7406,6 +7412,44 @@ function pasSaveEquipmentCode(recordId,value){
   setTimeout(()=>{renderCalibModule();renderSummaryModule();},200);
 }
 
+
+function pasSaveEquipmentArea(recordId,value){
+  if(!isAdminUser()) return;
+  const rec=equipmentList.find(r=>String(r.id)===String(recordId)); if(!rec) return;
+  rec.area=String(value??'').trim();
+  saveStorage();
+}
+let pasDraggingRecordId=null;
+function pasCodeDragStart(event,recordId){
+  if(!isAdminUser()){event.preventDefault();return;}
+  pasDraggingRecordId=String(recordId);
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('text/plain',pasDraggingRecordId);
+  event.currentTarget.classList.add('opacity-40');
+}
+function pasCodeDragOver(event){
+  if(!pasDraggingRecordId)return;
+  event.preventDefault(); event.dataTransfer.dropEffect='move';
+  if(event.currentTarget.dataset.pasRecordId!==pasDraggingRecordId)event.currentTarget.classList.add('ring-2','ring-sky-400');
+}
+function pasCodeDragLeave(event){event.currentTarget.classList.remove('ring-2','ring-sky-400');}
+function pasCodeDrop(event,targetId,folderId){
+  event.preventDefault(); event.currentTarget.classList.remove('ring-2','ring-sky-400');
+  const sourceId=pasDraggingRecordId||event.dataTransfer.getData('text/plain');
+  if(!sourceId||String(sourceId)===String(targetId))return;
+  const rows=equipmentList.filter(r=>String(r.folderId)===String(folderId)).sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
+  const from=rows.findIndex(r=>String(r.id)===String(sourceId)),to=rows.findIndex(r=>String(r.id)===String(targetId));
+  if(from<0||to<0)return;
+  const [moved]=rows.splice(from,1); rows.splice(to,0,moved);
+  rows.forEach((r,i)=>r.pasOrder=i);
+  pasDraggingRecordId=null; saveStorage(); renderCalibModule();
+  const folder=document.getElementById('pas-folder-'+folderId); if(folder)folder.open=true;
+}
+function pasCodeDragEnd(){
+  document.querySelectorAll('#calib-month-matrix tr').forEach(r=>r.classList.remove('opacity-40','ring-2','ring-sky-400'));
+  pasDraggingRecordId=null;
+}
+
 function pasDeleteRow(recordId,btn){
   if(!isAdminUser()) return;
   const rec=equipmentList.find(r=>String(r.id)===String(recordId)); if(!rec)return;
@@ -7500,7 +7544,7 @@ function renderCalibrationMonthMatrix(records){
   const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
   const openIds=new Set([...host.querySelectorAll('details[open]')].map(d=>d.id));
   host.innerHTML=pasGroupFolders(folders,f=>{
-    const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
+    const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
     const rows=list.map((r,i)=>{
       const cells=months.map((m,mi)=>{
         const entries=[];
@@ -7508,9 +7552,9 @@ function renderCalibrationMonthMatrix(records){
         if(!entries.length)return `<td class="border border-slate-700/70 p-1 text-center"><button type="button" ${isAdminUser()?`onclick="openNewCalibrationMonthEditor('${escapeAttr(r.id)}','${year}',${mi+1})"`:'disabled'} class="w-full rounded px-1 py-2 text-[9px] text-slate-500 hover:bg-sky-500/10">＋ Add</button></td>`;
         return `<td class="border border-slate-700/70 p-1"><div class="flex flex-col gap-1">${entries.map(x=>{const st=getSubCalibStatus(x.e.sched||'',x.e.calib||'');return `<button type="button" ${isAdminUser()?`onclick="openCalibrationOccurrenceEditor(['${escapeAttr(r.id)}'],'${escapeAttr(x.c.id)}','${x.t}',${x.ei})"`:'disabled'} class="w-full rounded border px-1 py-1 text-[9px] ${st==='DONE'||st==='OVERDUE, DONE'?'bg-emerald-500/15 text-emerald-300':st==='OVERDUE'?'bg-red-500/15 text-red-300':'bg-blue-500/10 text-blue-300'}">${x.t==='external'?'E':'I'} · ${escapeHtml(x.e.sched||'')}<span class="block">${escapeHtml(x.e.pr||'')} ${escapeHtml(x.e.po||'')}</span></button>`}).join('')}</div></td>`;
       }).join('');
-      return `<tr>${isAdminUser()?`<td class="border border-slate-700/70 p-2 text-center"><input type="checkbox" class="pas-copy-box w-4 h-4" value="${escapeAttr(r.id)}" ${pasCopySelected.has(String(r.id))?'checked':''} ${String(r.code||'').trim()?'':'disabled title="Enter a code first"'} onchange="pasToggleCopy(this.value,this.checked)"></td>`:''}<td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${escapeHtml(r.area||f.area||'')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold whitespace-nowrap">Copy to ticked</button> <button type="button" onclick="pasDeleteRow('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-red-500/15 text-red-300 text-[9px] font-bold whitespace-nowrap">Delete</button>`:''}</td></tr>`;
+      return `<tr data-pas-record-id="${escapeAttr(r.id)}" ${isAdminUser()?`draggable="true" ondragstart="pasCodeDragStart(event,'${escapeAttr(r.id)}')" ondragover="pasCodeDragOver(event)" ondragleave="pasCodeDragLeave(event)" ondrop="pasCodeDrop(event,'${escapeAttr(r.id)}','${escapeAttr(f.id)}')" ondragend="pasCodeDragEnd(event)"`:''}>${isAdminUser()?`<td class="border border-slate-700/70 p-2 text-center"><input type="checkbox" class="pas-copy-box w-4 h-4" value="${escapeAttr(r.id)}" ${pasCopySelected.has(String(r.id))?'checked':''} ${String(r.code||'').trim()?'':'disabled title="Enter a code first"'} onchange="pasToggleCopy(this.value,this.checked)"></td><td class="border border-slate-700/70 p-2 text-center"><span title="Drag this row up or down to reorder" class="inline-flex items-center justify-center w-7 h-7 rounded bg-slate-700 border border-slate-500 text-slate-100 cursor-grab active:cursor-grabbing select-none text-sm">☰</span></td>`:''}<td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-area-id="${escapeAttr(r.id)}" value="${escapeAttr(r.area||'')}" placeholder="Enter area / section" onchange="pasSaveEquipmentArea('${escapeAttr(r.id)}',this.value)" class="w-36 min-w-32 bg-slate-950 border border-sky-700/70 rounded px-2 py-1.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500">`:escapeHtml(r.area||f.area||'Not set')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold whitespace-nowrap">Copy to ticked</button> <button type="button" onclick="pasDeleteRow('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-red-500/15 text-red-300 text-[9px] font-bold whitespace-nowrap">Delete</button>`:''}</td></tr>`;
     }).join('');
-    return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();editInstrumentFolder('${escapeAttr(f.id)}')" class="ml-1 px-2 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold hover:bg-sky-500/25" title="Edit folder name, plant and area"><i class="fa-solid fa-pen mr-1"></i>Edit Folder</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();moveInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-folder-open mr-1"></i>Move</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();copyInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-copy mr-1"></i>Copy</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr>${isAdminUser()?'<th class="border border-slate-700 px-2 py-2"><input type="checkbox" class="w-4 h-4" title="Select all codes" onchange="pasToggleCopyAll(this)"></th>':''}<th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="17" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}${pasCopyNote?.folderId===f.id?`<p class="text-[11px] text-emerald-400 mt-2">${escapeHtml(pasCopyNote.text)}</p>`:''}<p class="text-[10px] text-slate-400 mt-2">To copy: tick one or more codes, then press “Copy to ticked” on the row you want to copy from.</p><p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
+    return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();editInstrumentFolder('${escapeAttr(f.id)}')" class="ml-1 px-2 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold hover:bg-sky-500/25" title="Edit folder name, plant and area"><i class="fa-solid fa-pen mr-1"></i>Edit Folder</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();moveInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-folder-open mr-1"></i>Move</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();copyInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-copy mr-1"></i>Copy</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr>${isAdminUser()?'<th class="border border-slate-700 px-2 py-2"><input type="checkbox" class="w-4 h-4" title="Select all codes" onchange="pasToggleCopyAll(this)"></th><th class="border border-slate-700 px-2 py-2">MOVE ☰</th>':''}<th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="17" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}${pasCopyNote?.folderId===f.id?`<p class="text-[11px] text-emerald-400 mt-2">${escapeHtml(pasCopyNote.text)}</p>`:''}<p class="text-[10px] text-slate-400 mt-2">To copy: tick one or more codes, then press “Copy to ticked” on the row you want to copy from.</p><p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
   })||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
   host.querySelectorAll('details').forEach(d=>{ if(openIds.has(d.id)) d.open=true; });
   pasFilterFolders();
