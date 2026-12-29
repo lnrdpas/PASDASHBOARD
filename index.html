@@ -5171,9 +5171,9 @@ function calcCalib(list, dateType='all', dateValue='') {
                     }).join('');
                     const copyBtn = isAdminUser() ? `<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(record.id)}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[9px] font-bold hover:bg-indigo-500/25" title="Copy this code's calibration details to another code in this folder">Copy details</button>` : '';
                     return `<tr class="hover:bg-slate-800/40 ${isAdminUser()?'cursor-grab':''}" ${isAdminUser()?`draggable="true" data-record-id="${escapeAttr(record.id)}" ondragstart="startCalibrationRowDrag(event)" ondragover="event.preventDefault()" ondrop="dropCalibrationRow(event)"`:''}>
-                        <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-400">${isAdminUser()?'☰ ':''}${rowIndex+1}</td>
+                        <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-400 whitespace-nowrap">${isAdminUser()?`<span class="inline-flex items-center gap-1 text-sky-300 font-black" title="Drag this handle to move the equipment code" aria-label="Drag to reorder">☰</span> `:''}${rowIndex+1}</td>
                         <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-300">${escapeHtml(record.code || '')}</td>
-                        <td class="border border-slate-700/70 px-2 py-1.5 min-w-[120px] text-slate-400">${escapeHtml(record.area || record.section || first.area || '-')}</td>
+                        <td class="border border-slate-700/70 px-2 py-1.5 min-w-[150px]">${isAdminUser()?`<input type="text" value="${escapeAttr(record.area || record.section || '')}" placeholder="Enter area / section" aria-label="Area or section for ${escapeAttr(record.code || 'equipment code')}" onchange="updateCalibrationCodeArea('${escapeAttr(record.id)}', this.value)" class="w-full min-w-[125px] bg-slate-950 border border-slate-600 rounded px-2 py-1.5 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" />`:`<span class="text-slate-300">${escapeHtml(record.area || record.section || '—')}</span>`}</td>
                         ${cells}
                         <td class="border border-slate-700/70 px-2 py-1 text-center"><div class="flex flex-wrap gap-1 justify-center">${copyBtn}</div></td>
                     </tr>`;
@@ -5183,7 +5183,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                     <summary class="cursor-pointer list-none flex items-center gap-3 p-3 hover:bg-slate-800/70">
                         <span class="text-amber-400 text-lg">📁</span>
                         <span class="font-bold text-sm text-white">${escapeHtml(folderName)}</span>
-                        <span class="text-[10px] text-slate-400">${escapeHtml(first.plant || '')} · ${escapeHtml(first.area || first.section || 'Area not set')}</span>
+                        <span class="text-[10px] text-slate-400">${escapeHtml(first.plant || '')} · Individual area per equipment code</span>
                         <span class="ml-auto text-[10px] rounded-full px-2 py-1 bg-slate-700 text-slate-200">${count} code${count===1?'':'s'}</span>
                         <span class="text-xs text-slate-400">Open table ▾</span>
                     </summary>
@@ -5200,11 +5200,23 @@ function calcCalib(list, dateType='all', dateValue='') {
                             </table>
                         </div>
                         ${isAdminUser() ? `<div class="flex justify-start mt-3"><button type="button" onclick="addInstrumentCodeToFolder('${escapeAttr(first.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold"><i class="fa-solid fa-plus mr-1"></i> Add Code Below Last Code</button></div>` : ''}
-                        <p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit that code's calibration details. Copy Details transfers this code's complete calibration profile to another code in this folder.</p>
+                        <p class="text-[9px] text-slate-400 mt-2">☰ Drag a row up or down to arrange the masterlist order. Enter each code's location directly in its Area / Section field; changes save when you leave the field. Click a month cell to add or edit calibration details.</p>
                     </div>
                 </details>`;
             }).join('');
             host.innerHTML = folderHtml || `<div class="p-6 text-center text-slate-500">No instruments match the current filters.</div>`;
+        }
+
+        function updateCalibrationCodeArea(recordId, value) {
+            if (!isAdminUser()) return;
+            const record = equipmentList.find(item => String(item.id) === String(recordId));
+            if (!record) return;
+            record.area = String(value || '').trim();
+            // Keep legacy section field in sync for older reports that read it.
+            record.section = record.area;
+            saveStorage();
+            const status = document.getElementById('cloud-sync-status');
+            if (status) status.textContent = 'Area / Section saved';
         }
 
         let calibrationDraggedRecordId = null;
@@ -5224,7 +5236,9 @@ function calcCalib(list, dateType='all', dateValue='') {
             if (!source || !target || normalizePlant(source.plant) !== normalizePlant(target.plant) || String(source.type||'') !== String(target.type||'')) return;
             const siblings = equipmentList.filter(x => normalizePlant(x.plant) === normalizePlant(target.plant) && String(x.type||'') === String(target.type||''));
             const ordered = siblings.filter(x => String(x.id) !== String(sourceId));
-            const targetIndex = ordered.findIndex(x => String(x.id) === String(targetId));
+            let targetIndex = ordered.findIndex(x => String(x.id) === String(targetId));
+            const targetRow = event.currentTarget;
+            if (targetRow && event.clientY > targetRow.getBoundingClientRect().top + targetRow.getBoundingClientRect().height / 2) targetIndex += 1;
             ordered.splice(Math.max(0,targetIndex), 0, source);
             ordered.forEach((item,index) => item.sortOrder = index);
             saveStorage();
