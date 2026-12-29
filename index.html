@@ -3430,18 +3430,52 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             return String(dt?.code ?? dt?.equipmentCode ?? dt?.equipmentId ?? dt?.assetId ?? '').trim();
         }
 
-        function calculateCategoryAvailability(logs, inventoryLogs) {
+        function pasUnitKey(dt) {
+            const n = v => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+            return [n(dt?.plant), n(dt?.equipment), n(getDowntimeEquipmentCode(dt)) || 'UNASSIGNED'].join('|');
+        }
+        // Months in "", "2026" or "2026-12"; a period still running counts only up to today.
+        function pasPeriodMonths(period) {
+            const now = new Date(), v = String(period || '');
+            const index = d => d.getFullYear() * 12 + d.getMonth();
+            const today = index(now) + now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            let from, to;
+            if (/^\d{4}-\d{2}$/.test(v)) { from = +v.slice(0,4) * 12 + +v.slice(5) - 1; to = from + 1; }
+            else if (/^\d{4}$/.test(v)) { from = +v * 12; to = from + 12; }
+            else {
+                const starts = downtimeLogs.map(d => new Date(d.start)).filter(d => !isNaN(d)).map(index);
+                from = starts.length ? Math.min(...starts) : index(now); to = today;
+            }
+            if (from < today) to = Math.min(to, today); // a future period keeps its full length
+            return Math.max(to - from, 1 / 31);
+        }
+        function pasReliability(logs, inventory, period) {
+            const months = pasPeriodMonths(period);
+            const units = new Map();
+            (inventory || []).forEach(dt => units.set(pasUnitKey(dt), String(dt?.equipment || '').trim()));
+            (logs || []).forEach(dt => units.set(pasUnitKey(dt), String(dt?.equipment || '').trim()));
+            let planned = 0;
+            units.forEach(category => planned += getUptimeEquipmentBaseHours(category) * months);
+            if (!planned) planned = 720 * months;
+            const hrs = (logs || []).reduce((sum, dt) => sum + downtimeHours(dt), 0);
+            const failures = (logs || []).length;
+            const uptime = Math.max(0, Math.min(100, Number(((1 - hrs / planned) * 100).toFixed(1))));
+            const mtbf = failures ? Number((Math.max(0, planned - hrs) / failures).toFixed(1)) : 0;
+            const mttr = failures ? Math.round(hrs / failures * 60) : 0;
+            return { hrs, uptime, mtbf, mttr, failures, availableHours: planned };
+        }
+
+        function calculateCategoryAvailability(logs, inventoryLogs, period) {
             const source = Array.isArray(logs) ? logs : [];
             const inventory = Array.isArray(inventoryLogs) ? inventoryLogs : source;
             const rows = [];
             uptimeEquipmentCategories.forEach(category => {
                 const cat = String(category || '').trim();
                 if (!cat) return;
-                const inventoryCodes = new Set(
-                    inventory.filter(dt => String(dt?.equipment || '').trim() === cat)
-                        .map(getDowntimeEquipmentCode).filter(Boolean)
-                );
-                const count = inventoryCodes.size;
+                const units = new Map(inventory.filter(dt => String(dt?.equipment || '').trim() === cat && getDowntimeEquipmentCode(dt))
+                    .map(dt => [pasUnitKey(dt), getDowntimeEquipmentCode(dt).toUpperCase()]));
+                const inventoryCodes = [...units.values()];
+                const count = units.size;
                 let downtime = 0;
                 source.forEach(dt => {
                     if (String(dt?.equipment || '').trim() !== cat) return;
@@ -3449,22 +3483,22 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                     if (d > 0) downtime += d;
                 });
                 const basePerEquipment = getUptimeEquipmentBaseHours(cat);
-                const planned = count * basePerEquipment;
+                const planned = count * basePerEquipment * pasPeriodMonths(period);
                 const uptimeHours = Math.max(0, planned - downtime);
                 const pct = planned > 0 ? Number(((uptimeHours / planned) * 100).toFixed(1)) : 0;
-                rows.push({ category: cat, count, codes: [...inventoryCodes], basePerEquipment, planned, downtime, uptimeHours, availability: pct, uptimePct: pct });
+                rows.push({ category: cat, count, codes: inventoryCodes, basePerEquipment, planned, downtime, uptimeHours, availability: pct, uptimePct: pct });
             });
             return rows;
         }
 
-        function renderCategoryAvailabilityTable(logs, inventoryLogs, headId, bodyId, labelId, compareLogs, compareInventoryLogs, primaryLabel, compareLabel) {
+        function renderCategoryAvailabilityTable(logs, inventoryLogs, headId, bodyId, labelId, compareLogs, compareInventoryLogs, primaryLabel, compareLabel, primaryPeriod, comparePeriod) {
             const head = document.getElementById(headId);
             const body = document.getElementById(bodyId);
             const label = document.getElementById(labelId);
             if (!head || !body) return;
-            const rows = calculateCategoryAvailability(logs, inventoryLogs);
+            const rows = calculateCategoryAvailability(logs, inventoryLogs, primaryPeriod);
             const isCompare = Array.isArray(compareLogs);
-            const compareRows = isCompare ? calculateCategoryAvailability(compareLogs, compareInventoryLogs || inventoryLogs) : [];
+            const compareRows = isCompare ? calculateCategoryAvailability(compareLogs, compareInventoryLogs || inventoryLogs, comparePeriod) : [];
             const pMap = new Map(rows.map(r => [r.category, r]));
             const cMap = new Map(compareRows.map(r => [r.category, r]));
             const categories = [...new Set([...uptimeEquipmentCategories, ...rows.map(r=>r.category), ...compareRows.map(r=>r.category)])];
@@ -4037,13 +4071,9 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 const scheduled = done + overdue + pending + stsok;
                 return {done, overdueDone, scheduled, toCalibrate: overdue + pending + stsok, overdue, pending, stsok, na, compliance:scheduled?Math.round(done/scheduled*100):0};
             };
-            const calcDowntime = list => {
-                let hrs=0; (list||[]).forEach(dt=>{ const d=downtimeHours(dt); if(d>0) hrs+=d; });
-                const codes=new Set((list||[]).map(getDowntimeEquipmentCode).filter(Boolean));
-                const avail=(codes.size||1)*720;
-                const uptime=Math.max(0,Math.min(100,Number(((1-hrs/avail)*100).toFixed(1))));
-                return {hrs,uptime};
-            };
+            const summaryInventory = downtimeLogs.filter(dt => currentPlant === "ALL" || normalizePlant(dt.plant) === normalizePlant(currentPlant));
+            const calcDowntime = list => pasReliability(list, summaryInventory,
+                list === filteredDt ? (primaryType === 'all' ? '' : primaryValue) : compareValue);
             const primaryCalib=calcCalib(filteredEq, primaryType, primaryValue), compareCalib=isCompare?calcCalib(comparisonEq, compareType, compareValue):null;
             const calibChartIgnoreFilter = !!document.getElementById('summary-calib-ignore-filter')?.checked;
             const calibChartPlantRecords = currentPlant === "ALL"
@@ -4066,14 +4096,11 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             document.getElementById("summary-availability-rate").innerText = `${primaryDown.uptime}%`;
             document.getElementById("summary-uptime-rate").innerText = `${primaryDown.uptime}%`;
             document.getElementById("summary-dt-hours").innerText = `${primaryDown.hrs.toFixed(1)} hrs`;
-            const uniqueEq = new Set(filteredDt.map(getDowntimeEquipmentCode).filter(Boolean));
-            const availHrs = (uniqueEq.size || 1) * 720;
-            const totalDownHrs = filteredDt.reduce((a,dt)=>{const d=downtimeHours(dt); return a+d;},0);
-            const mtbf = filteredDt.length > 0 ? ((availHrs-totalDownHrs)/filteredDt.length).toFixed(1) : "0";
-            const mttr = filteredDt.length > 0 ? Math.round((primaryDown.hrs / filteredDt.length) * 60) : 0;
+            const mtbf = primaryDown.mtbf.toFixed(1);
+            const mttr = primaryDown.mttr;
             document.getElementById("summary-dt-mtbf").innerText = `${mtbf} hrs`;
             document.getElementById("summary-dt-mttr").innerText = `${mttr} mins`;
-            const compareMtbf = comparisonDt.length > 0 ? (720 / comparisonDt.length).toFixed(1) : "0";
+            const compareMtbf = compareDown ? compareDown.mtbf.toFixed(1) : "0";
             const compareMttr = comparisonDt.length > 0 ? Math.round((compareDown.hrs / comparisonDt.length) * 60) : 0;
 
             const setCompare = (id, html, show) => { const el=document.getElementById(id); if(!el)return; el.innerHTML=html; el.classList.toggle('hidden',!show); };
@@ -4105,6 +4132,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 compareLabel: compareDisplay || compareValue || 'Period 2'
             };
             const paretoComparison = {
+                allHours: [...summaryParetoPrimaryLogs, ...(isCompare ? summaryParetoCompareLogs : [])].reduce((a,dt)=>a+downtimeHours(dt),0),
                 mode: isCompare ? compareType : 'single',
                 primaryLabel: primaryDisplay || 'Selected Period',
                 compareLabel: compareValue || '',
@@ -4809,7 +4837,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             const p=paretoComparison.primary||[], c=paretoComparison.compare||[];
             const labels=p.map(()=> '');
             const primary=p.map(x=>Number((x.duration||0).toFixed(1))); const compare=isCompare?c.map(x=>Number((x.duration||0).toFixed(1))):[];
-            let total=primary.reduce((a,b)=>a+b,0)+(isCompare?compare.reduce((a,b)=>a+b,0):0), run=0;
+            let total=paretoComparison.allHours, run=0;
             const cum=p.map((x,i)=>{run+=(primary[i]+(isCompare?compare[i]:0));return total?Number((run/total*100).toFixed(1)):0});
             const ds=[];
             if(isCompare){ds.push({label:paretoComparison.primaryLabel,data:primary,backgroundColor:'#f59e0b',borderRadius:5,maxBarThickness:28});ds.push({label:paretoComparison.compareLabel,data:compare,backgroundColor:'#3b82f6',borderRadius:5,maxBarThickness:28});}
@@ -6277,21 +6305,9 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return found(dt)&&matches(dt,compareType,compareValue);
             }):[];
 
-            const calcReliabilityMetrics = logs => {
-                let hrs = 0;
-                (logs || []).forEach(dt => {
-                    const diff = downtimeHours(dt);
-                    if (diff > 0) hrs += diff;
-                });
-                const equipmentIds = new Set((logs || []).map(getDowntimeEquipmentCode).filter(Boolean));
-                const availableHours = (equipmentIds.size || 1) * 720;
-                const failures = (logs || []).length;
-                const uptime = Math.max(0, Math.min(100, Number(((1 - (hrs / availableHours)) * 100).toFixed(1))));
-                const operatingHours = Math.max(0, availableHours - hrs);
-                const mtbf = failures > 0 ? Number((operatingHours / failures).toFixed(1)) : 0;
-                const mttr = failures > 0 ? Number(((hrs / failures) * 60).toFixed(0)) : 0;
-                return { hrs, uptime, mtbf, mttr, failures, availableHours };
-            };
+            const calcReliabilityMetrics = logs => pasReliability(logs,
+                downtimeLogs.filter(dt => currentPlant === "ALL" || normalizePlant(dt.plant) === normalizePlant(currentPlant)),
+                logs === primaryLogs ? (primaryType === 'all' ? '' : primaryValue) : compareValue);
             const primaryMetrics = calcReliabilityMetrics(primaryLogs);
             window.__uptimeReport = { logs: primaryLogs, period: (primaryValue || 'All Time') + (search ? ` • Search: ${search}` : '') };
             const compareMetrics = isCompare ? calcReliabilityMetrics(compareLogs) : null;
@@ -6301,7 +6317,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             const mttr = primaryMetrics.mttr;
 
             const uptimeInventoryLogs = downtimeLogs.filter(dt => currentPlant === "ALL" || normalizePlant(dt.plant) === normalizePlant(currentPlant));
-            renderCategoryAvailabilityTable(primaryLogs, uptimeInventoryLogs, 'uptime-category-availability-head', 'uptime-category-availability-body', 'uptime-category-availability-label', isCompare ? compareLogs : null, uptimeInventoryLogs, primaryValue || 'All Time', compareValue || '');
+            renderCategoryAvailabilityTable(primaryLogs, uptimeInventoryLogs, 'uptime-category-availability-head', 'uptime-category-availability-body', 'uptime-category-availability-label', isCompare ? compareLogs : null, uptimeInventoryLogs, primaryValue || 'All Time', compareValue || '', primaryType === 'all' ? '' : primaryValue, compareValue);
 
             document.getElementById("uptime-kpi-percent").innerText = `${uptimePct}%`;
             document.getElementById("uptime-kpi-hours").innerText = `${totalHrs.toFixed(1)} hrs`;
@@ -6436,7 +6452,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 return lines;
             };
             const labs=pp.map(()=> '');
-            const pd=pp.map(x=>Number(x.duration.toFixed(1))), cd=isCompare?cc.map(x=>Number(x.duration.toFixed(1))):[]; let total=pd.reduce((a,b)=>a+b,0)+(isCompare?cd.reduce((a,b)=>a+b,0):0),run=0;const cpct=pp.map((x,i)=>{run+=pd[i]+(isCompare?cd[i]:0);return total?Math.min(100,Number((run/total*100).toFixed(1))):0;});
+            const pd=pp.map(x=>Number(x.duration.toFixed(1))), cd=isCompare?cc.map(x=>Number(x.duration.toFixed(1))):[]; let total=[...uptimeParetoPrimaryLogs,...(isCompare?uptimeParetoCompareLogs:[])].reduce((a,dt)=>a+downtimeHours(dt),0),run=0;const cpct=pp.map((x,i)=>{run+=pd[i]+(isCompare?cd[i]:0);return total?Math.min(100,Number((run/total*100).toFixed(1))):0;});
             const ds=isCompare?[{label:primaryValue,data:pd,backgroundColor:'#f59e0b',borderRadius:5,maxBarThickness:30},{label:compareValue,data:cd,backgroundColor:'#3b82f6',borderRadius:5,maxBarThickness:30}]:[{label:'Downtime (hrs)',data:pd,backgroundColor:'#ef4444',borderRadius:5,maxBarThickness:30}];ds.push({type:'line',label:'Cumulative %',data:cpct,borderColor:'rgba(34,211,238,0)',backgroundColor:'rgba(34,211,238,0)',borderWidth:0,pointRadius:0,pointHoverRadius:0,tension:.2,yAxisID:'y1',order:-10});
             chartDowntimePareto=new Chart(canvas.getContext('2d'),{type:'bar',data:{labels:labs,datasets:ds},plugins:[],options:{responsive:true,maintainAspectRatio:false,layout:{padding:{top:10,bottom:105}},plugins:{legend:{position:'top',labels:{boxWidth:11,padding:8,font:{size:10},color:'#cbd5e1'}},tooltip:{callbacks:{title:it=>{const i=it[0]?.dataIndex||0;return isCompare?`${pp[i].equipment} — ${pp[i].equipmentCategory} | vs ${cc[i]?.equipment||'—'} — ${cc[i]?.equipmentCategory||'—'}`:`${pp[i].equipment} — ${pp[i].equipmentCategory}`},label:c=>c.dataset.type==='line'?`Cumulative: ${Number(c.raw||0).toFixed(1)}%`:`${c.dataset.label}: ${Number(c.raw||0).toFixed(1)} hrs`,afterBody:it=>{const i=it[0]?.dataIndex||0;return [`Primary failure: ${pp[i].category}`,isCompare?`Comparison failure: ${cc[i].category}`:''];}}}},scales:{x:{ticks:{display:false},grid:{display:false}},y:{beginAtZero:true,ticks:{font:{size:10},color:'#94a3b8'},grid:{color:'rgba(51,65,85,.4)'}},y1:{beginAtZero:true,min:0,max:100,position:'right',ticks:{font:{size:9},color:'#22d3ee',callback:v=>v+'%'},grid:{drawOnChartArea:false}}}}});
             chartDowntimePareto.$paretoEquipmentIndication = {primary:pp, compareRows:cc, compare:isCompare, primaryIndex:0, compareIndex:1};
@@ -7893,6 +7909,94 @@ html.pas-capture #module-calibration>:first-child button{visibility:hidden}
     document.body.appendChild(wrap);
   };
 })();
+</script>
+<script id="summary-per-plant">
+// One per-plant view, used by the Executive Summary and by Uptime / Downtime.
+function pasPerPlantView(cfg){
+  const title=document.getElementById(cfg.titleId), body=document.getElementById(cfg.bodyId);
+  const codeDetails=body?.closest(cfg.card);
+  if(!title||!codeDetails||typeof window[cfg.hook]!=='function') return;
+  let perPlant=cfg.on;
+  const toggle=document.createElement('label');
+  toggle.className='no-print flex items-center gap-1 text-[10px] font-bold text-slate-300 cursor-pointer whitespace-nowrap';
+  toggle.innerHTML='<input type="checkbox"> Compare per plant';
+  toggle.querySelector('input').checked=perPlant;
+  title.closest('h4').after(toggle);
+  toggle.querySelector('input').onchange=e=>{ perPlant=e.target.checked; window[cfg.render](); };
+  const details=document.createElement('div'); details.className=cfg.detailsClass+' hidden';
+  codeDetails.after(details);
+
+  const val=id=>document.getElementById(id)?.value||'';
+  const hrs=list=>list.reduce((a,d)=>a+downtimeHours(d),0);
+  const name=v=>String(v||'').trim().replace(/\s+/g,' ')||'Unclassified';
+  function periods(){
+    const f=val(cfg.prefix+'-filter-type'), compare=f.startsWith('compare-'), type=f.replace('compare-','')||'all';
+    const list=[{type,value:type==='year'?val(cfg.prefix+'-year-filter'):val(cfg.prefix+'-month-filter')}];
+    if(compare) list.push({type,value:type==='year'?val(cfg.prefix+'-compare-year'):val(cfg.prefix+'-compare-month')});
+    return list.map((p,i)=>({...p,label:p.type==='all'||!p.value?(compare?`Period ${i+1}`:'Downtime'):formatSummaryComparisonLabel(p.type,p.value),
+      logs:getParetoDisplayLogs(downtimeLogs.filter(d=>cfg.found(d)&&(currentPlant==='ALL'||normalizePlant(d.plant)===normalizePlant(currentPlant))
+        &&(p.type==='all'||!p.value||(d.start&&checkDateMatchFilter(d.start,p.type,p.value,p.value)))),cfg.scope)}));
+  }
+
+  function draw(){
+    const canvas=document.getElementById(cfg.canvasId);
+    const sets=periods(), all=sets.flatMap(p=>p.logs), total=hrs(all);
+    const plants=currentPlant==='ALL'?['Plant 1','Plant 2','PreMix Plant']:[currentPlant];
+    all.forEach(d=>{ if(currentPlant==='ALL'&&!plants.some(p=>normalizePlant(p)===normalizePlant(d.plant))) plants.push(d.plant||'Unassigned'); });
+    const of=(list,plant)=>list.filter(d=>normalizePlant(d.plant)===normalizePlant(plant));
+    plants.sort((a,b)=>hrs(of(all,b))-hrs(of(all,a)));
+    let run=0;
+    const cumulative=plants.map(p=>{ run+=hrs(of(all,p)); return total?Number((run/total*100).toFixed(1)):0; });
+
+    const old=cfg.get(); if(old){ removeParetoFrontOverlay(old); old.destroy(); }
+    Chart.getChart(canvas)?.destroy();
+    const colors=['#ef4444','#3b82f6'];
+    cfg.set(new Chart(canvas.getContext('2d'),{type:'bar',
+      data:{labels:plants.map(p=>[p,`${hrs(of(all,p)).toFixed(1)} hrs`]),datasets:[
+        {type:'line',label:'Cumulative %',data:cumulative,borderColor:'#22d3ee',backgroundColor:'#22d3ee',yAxisID:'y1',order:0},
+        ...sets.map((s,i)=>({label:s.label,data:plants.map(p=>Number(hrs(of(s.logs,p)).toFixed(1))),backgroundColor:colors[i],borderRadius:5,maxBarThickness:60,order:1}))]},
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#cbd5e1'}}},
+        scales:{x:{ticks:{color:'#cbd5e1'}},y:{beginAtZero:true,ticks:{color:'#94a3b8'},title:{display:true,text:'Hours',color:'#94a3b8'}},
+          y1:{position:'right',min:0,max:100,grid:{display:false},ticks:{color:'#94a3b8',callback:v=>v+'%'}}}}}));
+
+    const share=h=>total?`${(h/total*100).toFixed(1)}%`:'0%';
+    const cells=list=>sets.map(s=>`<td class="py-1.5 px-2 text-center">${list(s.logs).length}</td><td class="py-1.5 px-2 text-center">${hrs(list(s.logs)).toFixed(1)} hrs</td>`).join('');
+    const rows=plants.map(plant=>{
+      const mine=of(all,plant), groups=new Map();
+      mine.forEach(d=>{ const k=JSON.stringify([name(d.equipment),name(d.category)]); groups.set(k,[...(groups.get(k)||[]),d]); });
+      const head=`<tr class="bg-sky-500/10 font-bold text-white"><td class="py-1.5 px-2" colspan="2">${escapeHtml(plant)}</td>${cells(l=>of(l,plant))}<td class="py-1.5 px-2 text-center">${share(hrs(mine))}</td></tr>`;
+      const items=[...groups].sort((a,b)=>hrs(b[1])-hrs(a[1])).map(([k,group])=>{
+        const [equipment,failure]=JSON.parse(k), match=l=>of(l,plant).filter(d=>name(d.equipment)===equipment&&name(d.category)===failure);
+        return `<tr><td class="py-1.5 px-2 pl-5">${escapeHtml(equipment)}</td><td class="py-1.5 px-2">${escapeHtml(failure)}</td>${cells(match)}<td class="py-1.5 px-2 text-center">${share(hrs(group))}</td></tr>`;
+      }).join('');
+      return head+(items||`<tr><td class="py-1.5 px-2 pl-5 text-slate-500" colspan="${3+sets.length*2}">No downtime recorded</td></tr>`);
+    }).join('');
+    details.innerHTML=`<h5 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Downtime Details per Plant and Category</h5>
+      <div class="overflow-x-auto rounded-xl border border-slate-700/50"><table class="w-full text-left text-xs text-slate-300">
+      <thead class="bg-slate-900/90 text-slate-400 uppercase"><tr><th class="py-1.5 px-2">Equipment Category</th><th class="py-1.5 px-2">Failure Category</th>
+      ${sets.map(s=>{const tag=sets.length>1?escapeHtml(s.label)+' ':'';return `<th class="py-1.5 px-2 text-center">${tag}Events</th><th class="py-1.5 px-2 text-center">${tag}Downtime</th>`;}).join('')}
+      <th class="py-1.5 px-2 text-center">Share</th></tr></thead><tbody class="divide-y divide-slate-700/40">${rows}</tbody></table></div>`;
+  }
+
+  function apply(){
+    codeDetails.classList.toggle('hidden',perPlant);
+    details.classList.toggle('hidden',!perPlant);
+    [cfg.expandId].forEach(id=>document.getElementById(id)?.classList.toggle('hidden',perPlant));
+    if(perPlant){ title.textContent='Downtime Pareto by Plant — Selected Period'; draw(); }
+  }
+  const original=window[cfg.hook];
+  window[cfg.hook]=function(){ const out=original.apply(this,arguments); apply(); return out; };
+}
+pasPerPlantView({on:true,prefix:'summary',scope:'summary',titleId:'summary-pareto-title',bodyId:'summary-top5-downtime-body',card:'.space-y-2',detailsClass:'space-y-2',
+  canvasId:'chart-summary-pareto',expandId:'summary-pareto-expand-btn',hook:'renderSummaryCharts',render:'renderSummaryModule',found:()=>true,
+  get:()=>chartSummaryPareto,set:c=>{chartSummaryPareto=c;}});
+pasPerPlantView({on:false,prefix:'uptime',scope:'uptime',titleId:'dt-pareto-title',bodyId:'uptime-top-equipment-body',card:'.space-y-3',
+  detailsClass:'bg-slate-800/90 border border-amber-500/30 p-4 rounded-2xl space-y-3',
+  canvasId:'chart-downtime-pareto',expandId:'uptime-pareto-expand-btn',hook:'renderDowntimeModule',render:'renderDowntimeModule',
+  // Same rule as the page's search box: every typed word must appear.
+  found:d=>{const text=[d.code,getDowntimeEquipmentCode(d),d.equipment,d.line,d.category,d.notes,d.plant,d.start].map(v=>String(v||'')).join(' ').toLowerCase();
+    return (document.getElementById('dt-history-search')?.value||'').trim().toLowerCase().split(/\s+/).every(t=>text.includes(t));},
+  get:()=>chartDowntimePareto,set:c=>{chartDowntimePareto=c;}});
 </script>
 </body>
 </html>
