@@ -1570,8 +1570,8 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                                         <thead class="bg-slate-900/90 text-slate-400 font-bold uppercase tracking-wider border-b border-slate-700/60">
                                             <tr>
                                                 <th class="py-1.5 px-2">Line Category</th>
-                                                <th id="summary-top5-primary-equipment-head" class="py-2.5 px-3">Equipment Code / Equipment Category</th>
-                                                <th id="summary-top5-primary-failure-head" class="py-2.5 px-3">Failure Category</th>
+                                                <th id="summary-top5-primary-equipment-head" class="py-2.5 px-3">Equipment Code</th>
+                                                <th id="summary-top5-primary-failure-head" class="py-2.5 px-3">Failure Breakdown</th>
                                                 <th id="summary-top5-primary-time-head" class="py-2.5 px-3 text-center">Downtime</th>
                                             </tr>
                                         </thead>
@@ -1942,7 +1942,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h3 class="text-xs font-bold text-amber-300 uppercase tracking-wider"><i class="fa-solid fa-ranking-star text-amber-400 mr-1.5"></i> Highest Downtime Equipment — All Lines</h3>
-                            <p class="text-[9px] text-slate-500 mt-0.5">Ranked highest to lowest by accumulated downtime across all lines. Same equipment codes remain separate when their equipment category/indication or failure category differs.</p>
+                            <p class="text-[9px] text-slate-500 mt-0.5">Ranked highest to lowest by accumulated downtime across all lines. Each equipment code appears once; downtime from all failure categories is combined, with each category shown as a percentage.</p>
                         </div>
                         <span id="uptime-top-equipment-filter-label" class="text-[9px] text-slate-400 font-semibold"></span>
                     </div>
@@ -1951,8 +1951,8 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             <thead class="bg-slate-900/90 text-slate-400 font-bold uppercase tracking-wider border-b border-slate-700/60">
                                 <tr id="uptime-top-equipment-head-row">
                                     <th class="py-2.5 px-3">Line Category</th>
-                                    <th id="uptime-top-primary-head" class="py-2.5 px-3">Equipment Code / Equipment Category</th>
-                                    <th id="uptime-top-primary-category-head" class="py-2.5 px-3">Failure Category</th>
+                                    <th id="uptime-top-primary-head" class="py-2.5 px-3">Equipment Code</th>
+                                    <th id="uptime-top-primary-category-head" class="py-2.5 px-3">Failure Breakdown</th>
                                     <th id="uptime-top-primary-time-head" class="py-2.5 px-3 text-center">Downtime</th>
                                 </tr>
                             </thead>
@@ -2431,7 +2431,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-700">
                 <div>
                     <h3 id="pareto-trouble-title" class="text-sm font-bold text-white">Pareto — View All Trouble</h3>
-                    <p class="text-[10px] text-slate-400 mt-0.5">Equipment Code + Equipment Category / Indication</p>
+                    <p class="text-[10px] text-slate-400 mt-0.5">One combined ranking row per Equipment Code; all failure categories are included.</p>
                 </div>
                 <button type="button" onclick="closeParetoTrouble()" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold text-slate-200">Close</button>
             </div>
@@ -2440,7 +2440,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                     <div class="flex items-center justify-between gap-2 mb-2">
                         <div>
                             <div class="text-xs font-bold text-white">Downtime Pareto Graph</div>
-                            <div id="pareto-trouble-graph-note" class="text-[9px] text-slate-400">Ranked highest to lowest by Equipment Code + Equipment Category / Indication</div>
+                            <div id="pareto-trouble-graph-note" class="text-[9px] text-slate-400">Ranked highest to lowest by Equipment Code.</div>
                         </div>
                     </div>
                     <div class="relative w-full h-[430px]">
@@ -3126,11 +3126,18 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 const equipment = String(dt.code || 'Unassigned Code').trim().replace(/\s+/g, ' ');
                 const equipmentCategory = String(dt.equipment || 'Unclassified Equipment').trim().replace(/\s+/g, ' ');
                 const category = String(dt.category || 'Unclassified').trim().replace(/\s+/g, ' ');
-                const key = [equipment.toLowerCase(), equipmentCategory.toLowerCase(), category.toLowerCase()].join('|||');
-                if (!map.has(key)) map.set(key, { key, lines: new Set(), equipment, equipmentCategory, category, duration: 0 });
-                const row = map.get(key); row.lines.add(line); row.duration += downtimeHours(dt);
+                const key = equipment.toLowerCase();
+                if (!map.has(key)) map.set(key, { key, lines: new Set(), equipment, equipmentCategories: new Set(), failures: new Map(), duration: 0 });
+                const row = map.get(key); row.lines.add(line); row.equipmentCategories.add(equipmentCategory);
+                const hours = downtimeHours(dt); row.duration += hours;
+                row.failures.set(category, (row.failures.get(category) || 0) + hours);
             });
-            return [...map.values()].map(x => ({...x, line:[...x.lines].sort().join(', ')})).sort((a,b)=>b.duration-a.duration || a.equipment.localeCompare(b.equipment) || a.equipmentCategory.localeCompare(b.equipmentCategory) || a.category.localeCompare(b.category));
+            return [...map.values()].map(x => ({
+                ...x,
+                line:[...x.lines].sort().join(', '),
+                equipmentCategory:[...x.equipmentCategories].sort().join(', '),
+                failureBreakdown:[...x.failures.entries()].map(([category,hours])=>({category,hours,percent:x.duration?(hours/x.duration*100):0})).sort((a,b)=>b.hours-a.hours)
+            })).sort((a,b)=>b.duration-a.duration || a.equipment.localeCompare(b.equipment));
         }
 
         window.onload = function() {
@@ -3948,8 +3955,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 if (currentPlant !== "ALL" && normalizePlant(dt.plant) !== normalizePlant(currentPlant)) return false;
                 return matchesSummaryDate(dt.start, compareType, compareValue);
             }) : [];
-            // Pareto identity = Equipment Code + Equipment Category/Indication.
-            // Line Category is supporting information only; Failure Category is supporting information only.
+            // Pareto identity = Equipment Code only. Lines, equipment descriptions and failure categories are combined supporting details.
             const buildPareto = logs => {
                 const map = new Map();
                 (logs || []).forEach(dt => {
@@ -3958,16 +3964,16 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                     const equipmentCategory = String(dt.equipment || 'Unclassified Equipment').trim().replace(/\s+/g, ' ');
                     const failureCategory = String(dt.category || 'Unclassified').trim().replace(/\s+/g, ' ');
                     const dur = downtimeHours(dt);
-                    const key = equipment.toLowerCase() + '|||' + equipmentCategory.toLowerCase();
-                    if (!map.has(key)) map.set(key, { line, lines: new Set(), duration: 0, equipment, equipmentCategory, failureCategories: new Map() });
+                    const key = equipment.toLowerCase();
+                    if (!map.has(key)) map.set(key, { line, lines: new Set(), duration: 0, equipment, equipmentCategories: new Set(), failureCategories: new Map() });
                     const item = map.get(key);
                     item.duration += dur;
-                    item.lines.add(line);
+                    item.lines.add(line); item.equipmentCategories.add(equipmentCategory);
                     item.failureCategories.set(failureCategory, (item.failureCategories.get(failureCategory) || 0) + dur);
                 });
                 return [...map.values()].map(x => {
                     const topFailure = [...x.failureCategories.entries()].sort((a,b)=>b[1]-a[1])[0]?.[0] || 'Unclassified';
-                    return { ...x, line: [...x.lines].join(', '), category: topFailure };
+                    return { ...x, line: [...x.lines].sort().join(', '), equipmentCategory:[...x.equipmentCategories].sort().join(', '), category: topFailure };
                 }).sort((a,b)=>b.duration-a.duration);
             };
 
@@ -4168,9 +4174,9 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 if (isCompare) {
                     top5HeadRow.innerHTML = `<th class="py-1.5 px-2">Line(s)</th><th colspan="3" class="py-1.5 px-2 text-center text-amber-300 border-l border-slate-700/60">${escapeHtml(top5PLabel)}</th><th colspan="3" class="py-1.5 px-2 text-center text-blue-300 border-l border-slate-700/60">${escapeHtml(top5CLabel)}</th>`;
                     const sub = document.createElement('tr'); sub.className='summary-top5-compare-subhead bg-slate-900/70 text-slate-500 text-[9px] uppercase';
-                    sub.innerHTML='<th class="py-1 px-2"></th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code / Category</th><th class="py-1 px-2">Failure Category</th><th class="py-1 px-2 text-center">Downtime</th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code / Category</th><th class="py-1 px-2">Failure Category</th><th class="py-1 px-2 text-center">Downtime</th>';
+                    sub.innerHTML='<th class="py-1 px-2"></th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code</th><th class="py-1 px-2">Failure Breakdown</th><th class="py-1 px-2 text-center">Downtime</th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code</th><th class="py-1 px-2">Failure Breakdown</th><th class="py-1 px-2 text-center">Downtime</th>';
                     thead.appendChild(sub);
-                } else top5HeadRow.innerHTML='<th class="py-1.5 px-2">Line(s)</th><th class="py-2.5 px-3">Equipment Code / Equipment Category</th><th class="py-2.5 px-3">Failure Category</th><th class="py-2.5 px-3 text-center">Total Downtime</th>';
+                } else top5HeadRow.innerHTML='<th class="py-1.5 px-2">Line(s)</th><th class="py-2.5 px-3">Equipment Code</th><th class="py-2.5 px-3">Failure Breakdown</th><th class="py-2.5 px-3 text-center">Total Downtime</th>';
             }
             top5Body.innerHTML = '';
             const pMap = new Map(primaryTopByLine.map(x=>[x.key,x])); const cMap = new Map(compareTopByLine.map(x=>[x.key,x]));
@@ -4178,9 +4184,9 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             if (!keys.length) top5Body.innerHTML = `<tr><td colspan="${isCompare?7:4}" class="text-center py-4 text-slate-500 italic">No downtime records match the selected filters.</td></tr>`;
             else keys.forEach(key=>{
                 const a=pMap.get(key), b=cMap.get(key); const tr=document.createElement('tr'); tr.className='hover:bg-slate-800/50 transition align-top';
-                const equipmentCell=x=>x?`<td class="py-2 px-2 text-slate-200"><strong>${escapeHtml(x.equipment)}</strong><div class="text-[9px] text-slate-500">${escapeHtml(x.equipmentCategory)}</div></td>`:'<td class="py-2 px-2 text-slate-600">—</td>';
-                const categoryCell=x=>x?`<td class="py-2 px-2">${escapeHtml(x.category)}</td>`:'<td class="py-2 px-2 text-slate-600">—</td>';
-                const timeCell=x=>x?`<td class="py-2 px-2 text-center text-red-400 font-bold">${x.duration.toFixed(1)} hrs</td>`:'<td class="py-2 px-2 text-center text-slate-600">—</td>';
+                const equipmentCell=x=>x?`<td class="py-1.5 px-2 text-slate-200"><strong>${escapeHtml(x.equipment)}</strong></td>`:'<td class="py-1.5 px-2 text-slate-600">—</td>';
+                const categoryCell=x=>x?`<td class="py-1.5 px-2 text-[10px] text-slate-300" title="${escapeHtml(x.failureBreakdown.map(f=>`${f.category}: ${f.percent.toFixed(1)}% (${f.hours.toFixed(1)} hrs)`).join(' | '))}">${x.failureBreakdown.map(f=>`${escapeHtml(f.category)} ${f.percent.toFixed(0)}%`).join(' · ')}</td>`:'<td class="py-1.5 px-2 text-slate-600">—</td>';
+                const timeCell=x=>x?`<td class="py-1.5 px-2 text-center text-red-400 font-bold">${x.duration.toFixed(1)} hrs</td>`:'<td class="py-1.5 px-2 text-center text-slate-600">—</td>';
                 tr.innerHTML=`<td class="py-2 px-2 font-semibold text-white">${escapeHtml((a||b).line)}</td>${equipmentCell(a)}${categoryCell(a)}${timeCell(a)}${isCompare?equipmentCell(b)+categoryCell(b)+timeCell(b):''}`; top5Body.appendChild(tr);
             });
 
@@ -4283,22 +4289,21 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 const line = String(dt.line || 'Unclassified Line').trim().replace(/\s+/g, ' ');
                 const failureCategory = String(dt.category || 'Unclassified').trim().replace(/\s+/g, ' ');
                 const duration = downtimeHours(dt);
-                const key = code.toLowerCase() + '|||' + equipmentCategory.toLowerCase();
-                if (!map.has(key)) map.set(key, { code, equipmentCategory, duration: 0, occurrences: 0, lines: new Set(), failures: new Map() });
+                const key = code.toLowerCase();
+                if (!map.has(key)) map.set(key, { code, equipmentCategories: new Set(), duration: 0, occurrences: 0, lines: new Set(), failures: new Map() });
                 const row = map.get(key);
-                row.duration += duration;
-                row.occurrences += 1;
-                row.lines.add(line);
+                row.duration += duration; row.occurrences += 1;
+                row.lines.add(line); row.equipmentCategories.add(equipmentCategory);
                 const f = row.failures.get(failureCategory) || { duration: 0, occurrences: 0 };
-                f.duration += duration;
-                f.occurrences += 1;
+                f.duration += duration; f.occurrences += 1;
                 row.failures.set(failureCategory, f);
             });
             return [...map.values()].map(row => ({
                 ...row,
+                equipmentCategory: [...row.equipmentCategories].sort().join(', '),
                 lines: [...row.lines].sort(),
-                failures: [...row.failures.entries()].map(([category, value]) => ({ category, ...value })).sort((a,b) => b.duration - a.duration)
-            })).sort((a,b) => b.duration - a.duration || a.code.localeCompare(b.code) || a.equipmentCategory.localeCompare(b.equipmentCategory));
+                failures: [...row.failures.entries()].map(([category, value]) => ({ category, ...value, percent: row.duration ? value.duration / row.duration * 100 : 0 })).sort((a,b) => b.duration - a.duration)
+            })).sort((a,b) => b.duration-a.duration || a.code.localeCompare(b.code));
         }
 
         function renderParetoTroublePeriod(title, rows) {
@@ -4308,7 +4313,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                 <div class="mb-5 last:mb-0">
                     <div class="flex items-center justify-between mb-2">
                         <h4 class="text-xs font-bold text-white">${escapeHtml(title)}</h4>
-                        <span class="text-[10px] text-slate-400">${total.toFixed(1)} hrs total · ${rows.length} equipment identities</span>
+                        <span class="text-[10px] text-slate-400">${total.toFixed(1)} hrs total · ${rows.length} equipment codes</span>
                     </div>
                     ${rows.length ? `
                     <div class="overflow-x-auto border border-slate-700/70 rounded-xl">
@@ -4317,18 +4322,18 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                                 <tr>
                                     <th class="py-2 px-2 text-left">Rank</th>
                                     <th class="py-2 px-2 text-left">Equipment Code</th>
-                                    <th class="py-2 px-2 text-left">Equipment Category / Indication</th>
+                                    <th class="py-2 px-2 text-left">Equipment Description(s)</th>
                                     <th class="py-2 px-2 text-left">Lines</th>
                                     <th class="py-2 px-2 text-center">Total Duration</th>
                                     <th class="py-2 px-2 text-center">Cumulative</th>
-                                    <th class="py-2 px-2 text-left">Trouble / Failure Categories</th>
+                                    <th class="py-2 px-2 text-left">Failure Category Breakdown</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-800">
                                 ${rows.map((row, index) => {
                                     cumulative += Number(row.duration || 0);
                                     const pct = total ? (cumulative / total * 100) : 0;
-                                    const trouble = row.failures.map(f => `${escapeHtml(f.category)} — ${Number(f.duration || 0).toFixed(1)} hrs (${f.occurrences} occurrence${f.occurrences === 1 ? '' : 's'})`).join('<br>');
+                                    const trouble = row.failures.map(f => `<div class=\"whitespace-nowrap\"><strong>${escapeHtml(f.category)}</strong> — ${Number(f.percent || 0).toFixed(1)}% <span class=\"text-slate-500\">(${Number(f.duration || 0).toFixed(1)} hrs · ${f.occurrences} occurrence${f.occurrences === 1 ? '' : 's'})</span></div>`).join('');
                                     return `<tr class="hover:bg-slate-800/50 align-top">
                                         <td class="py-2 px-2 font-bold text-slate-300">${index + 1}</td>
                                         <td class="py-2 px-2 font-bold text-white">${escapeHtml(row.code)}</td>
@@ -4361,10 +4366,10 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                     meta.data.forEach((bar, i) => {
                         const row = rows[i]; if (!row) return;
                         const code = String(row.code || row.equipment || '—');
-                        const cat = String(row.equipmentCategory || row.equipment || '—');
+                        const cat = ''; 
                         ctx.save(); ctx.translate(bar.x, chart.chartArea.bottom + 30);
                         ctx.rotate(-Math.PI / 4);
-                        ctx.fillText(`${tag ? tag + ': ' : ''}${code} — ${cat}`, 0, 0);
+                        ctx.fillText(`${tag ? tag + ': ' : ''}${code}`, 0, 0);
                         ctx.restore();
                     });
                 };
@@ -4530,8 +4535,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             const primary = paretoTroubleBuild(data.primaryLogs || []);
             const compare = data.isCompare ? paretoTroubleBuild(data.compareLogs || []) : [];
             const count = Math.max(primary.length, compare.length);
-            // Keep the expanded/view-all graph indication identical to the normal Pareto graph:
-            // Equipment Code + Equipment Category / Indication, not generic Data 1/Data 2 labels.
+            // Expanded graph ranks by Equipment Code only; descriptions remain in the detail table.
             const wrapIndication = value => {
                 const text = String(value || '—');
                 const words = text.split(/\s+/);
@@ -4577,16 +4581,16 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                                 const i=items[0]?.dataIndex ?? 0;
                                 const a=primary[i], b=compare[i];
                                 return data.isCompare
-                                    ? `T1: ${a?.code||'—'} — ${a?.equipmentCategory||'—'} | T2: ${b?.code||'—'} — ${b?.equipmentCategory||'—'}`
-                                    : `${a?.code||'—'} — ${a?.equipmentCategory||'—'}`;
+                                    ? `T1: ${a?.code||'—'} | T2: ${b?.code||'—'}`
+                                    : `${a?.code||'—'}`;
                             },
                             label:c=>c.dataset.type==='line'?`Cumulative: ${Number(c.raw||0).toFixed(1)}%`:`${c.dataset.label}: ${Number(c.raw||0).toFixed(1)} hrs`,
                             afterBody:items=>{
                                 const i=items[0]?.dataIndex ?? 0;
                                 const a=primary[i], b=compare[i];
                                 return data.isCompare
-                                    ? [`T1: ${a?.code||'—'} — ${a?.equipmentCategory||'—'}`,`T2: ${b?.code||'—'} — ${b?.equipmentCategory||'—'}`]
-                                    : [`Equipment Code: ${a?.code||'—'}`,`Equipment Category: ${a?.equipmentCategory||'—'}`];
+                                    ? [`T1 Equipment Code: ${a?.code||'—'}`,`T2 Equipment Code: ${b?.code||'—'}`]
+                                    : [`Equipment Code: ${a?.code||'—'}`];
                             }
                         }}
                     },
@@ -4607,7 +4611,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
             // detailed table; the equipment indication cards are removed.
             if (indications) indications.innerHTML = '';
             const note=document.getElementById('pareto-trouble-graph-note');
-            if(note) note.textContent=data.isCompare ? 'T1 and T2 are independently ranked Highest → Lowest. Each Data position keeps its own Equipment Code + Equipment Category / Indication.' : 'All equipment identities are ranked Highest → Lowest. Identity = Equipment Code + Equipment Category / Indication.';
+            if(note) note.textContent=data.isCompare ? 'T1 and T2 are independently ranked Highest → Lowest by Equipment Code.' : 'All equipment codes are ranked Highest → Lowest; failure categories are combined in the table below.';
             content.innerHTML = renderParetoTroublePeriod(data.primaryLabel || 'Period 1', primary) +
                 (data.isCompare ? renderParetoTroublePeriod(data.compareLabel || 'Period 2', compare) : '');
             modal.classList.remove('hidden');
@@ -6414,18 +6418,18 @@ function calcCalib(list, dateType='all', dateValue='') {
                 if (isCompare) {
                     topHeadRow.innerHTML = `<th class="py-1.5 px-2">Line(s)</th><th colspan="3" class="py-1.5 px-2 text-center text-amber-300 border-l border-slate-700/60">${escapeHtml(primaryValue || 'Period 1')}</th><th colspan="3" class="py-1.5 px-2 text-center text-blue-300 border-l border-slate-700/60">${escapeHtml(compareValue || 'Period 2')}</th>`;
                     const sub=document.createElement('tr'); sub.className='uptime-top-compare-subhead bg-slate-900/70 text-slate-500 text-[9px] uppercase';
-                    sub.innerHTML='<th class="py-1 px-2"></th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code / Category</th><th class="py-1 px-2">Failure Category</th><th class="py-1 px-2 text-center">Downtime</th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code / Category</th><th class="py-1 px-2">Failure Category</th><th class="py-1 px-2 text-center">Downtime</th>';
+                    sub.innerHTML='<th class="py-1 px-2"></th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code</th><th class="py-1 px-2">Failure Breakdown</th><th class="py-1 px-2 text-center">Downtime</th><th class="py-1 px-2 border-l border-slate-700/60">Equipment Code</th><th class="py-1 px-2">Failure Breakdown</th><th class="py-1 px-2 text-center">Downtime</th>';
                     topHeadRow.parentElement.appendChild(sub);
-                } else topHeadRow.innerHTML='<th class="py-2.5 px-3">Line(s)</th><th class="py-2.5 px-3">Equipment Code / Equipment Category</th><th class="py-2.5 px-3">Failure Category</th><th class="py-2.5 px-3 text-center">Total Downtime</th>';
+                } else topHeadRow.innerHTML='<th class="py-2.5 px-3">Line(s)</th><th class="py-2.5 px-3">Equipment Code</th><th class="py-2.5 px-3">Failure Breakdown</th><th class="py-2.5 px-3 text-center">Total Downtime</th>';
             }
             if (topBody) {
                 topBody.innerHTML=''; const pMap=new Map(topPrimary.map(x=>[x.key,x])); const cMap=new Map(topCompare.map(x=>[x.key,x]));
                 const keys=[...new Set([...pMap.keys(),...cMap.keys()])].sort((a,b)=>Math.max(cMap.get(b)?.duration||0,pMap.get(b)?.duration||0)-Math.max(cMap.get(a)?.duration||0,pMap.get(a)?.duration||0));
                 if(!keys.length) topBody.innerHTML=`<tr><td colspan="${isCompare?7:4}" class="text-center py-6 text-slate-500 italic">No downtime records match the selected filters.</td></tr>`;
                 else keys.forEach(key=>{ const a=pMap.get(key),b=cMap.get(key),x=a||b,tr=document.createElement('tr');tr.className='hover:bg-slate-800/50 transition align-top';
-                    const eqCell=z=>z?`<td class="py-2 px-2 text-slate-200"><strong>${escapeHtml(z.equipment)}</strong><div class="text-[9px] text-slate-500">${escapeHtml(z.equipmentCategory)}</div></td>`:'<td class="py-2 px-2 text-slate-600">—</td>';
-                    const catCell=z=>z?`<td class="py-2 px-2"><span class="bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-[10px] border border-slate-700">${escapeHtml(z.category)}</span></td>`:'<td class="py-2 px-2 text-slate-600">—</td>';
-                    const durCell=z=>z?`<td class="py-2 px-2 text-center text-red-400 font-bold">${z.duration.toFixed(1)} hrs</td>`:'<td class="py-2 px-2 text-center text-slate-600">—</td>';
+                    const eqCell=z=>z?`<td class="py-1.5 px-2 text-slate-200"><strong>${escapeHtml(z.equipment)}</strong></td>`:'<td class="py-1.5 px-2 text-slate-600">—</td>';
+                    const catCell=z=>z?`<td class="py-1.5 px-2 text-[10px] text-slate-300" title="${escapeHtml(z.failureBreakdown.map(f=>`${f.category}: ${f.percent.toFixed(1)}% (${f.hours.toFixed(1)} hrs)`).join(' | '))}">${z.failureBreakdown.map(f=>`${escapeHtml(f.category)} ${f.percent.toFixed(0)}%`).join(' · ')}</td>`:'<td class="py-1.5 px-2 text-slate-600">—</td>';
+                    const durCell=z=>z?`<td class="py-1.5 px-2 text-center text-red-400 font-bold">${z.duration.toFixed(1)} hrs</td>`:'<td class="py-1.5 px-2 text-center text-slate-600">—</td>';
                     tr.innerHTML=`<td class="py-2 px-2 font-semibold text-white">${escapeHtml(x.line)}</td>${eqCell(a)}${catCell(a)}${durCell(a)}${isCompare?eqCell(b)+catCell(b)+durCell(b):''}`;topBody.appendChild(tr);
                 });
             }
