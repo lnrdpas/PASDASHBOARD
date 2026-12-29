@@ -2142,7 +2142,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             <select id="eq-shared-type" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none category-select-dropdown"></select>
                         </div>
                         <div class="md:col-span-2">
-                            <label class="block text-slate-300 font-semibold mb-1">Area / Section</label>
+                            <label class="block text-slate-300 font-semibold mb-1">Default Area / Section (optional fallback)</label>
                             <input id="eq-shared-area" type="text" placeholder="e.g. MILL E / 4F, SILO / 5F, GUARD HOUSE" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none">
                         </div>
                     </div>
@@ -5138,7 +5138,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             const folders = new Map();
             [...(records || [])].sort((a,b) =>
                 String(a.type || '').localeCompare(String(b.type || '')) ||
-                String(a.code || '').localeCompare(String(b.code || ''), undefined, {numeric:true})
+                ((Number.isFinite(Number(a.sortOrder)) && Number.isFinite(Number(b.sortOrder))) ? Number(a.sortOrder)-Number(b.sortOrder) : (Number.isFinite(Number(a.sortOrder)) ? -1 : (Number.isFinite(Number(b.sortOrder)) ? 1 : String(a.code || '').localeCompare(String(b.code || ''), undefined, {numeric:true}))))
             ).forEach(record => {
                 const key = `${normalizePlant(record.plant)}||${String(record.type || 'Uncategorized').trim().toLowerCase()}`;
                 if (!folders.has(key)) folders.set(key, []);
@@ -5170,8 +5170,8 @@ function calcCalib(list, dateType='all', dateValue='') {
                         }).join('')}</div></td>`;
                     }).join('');
                     const copyBtn = isAdminUser() ? `<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(record.id)}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[9px] font-bold hover:bg-indigo-500/25" title="Copy this code's calibration details to another code in this folder">Copy details</button>` : '';
-                    return `<tr class="hover:bg-slate-800/40">
-                        <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-400">${rowIndex+1}</td>
+                    return `<tr class="hover:bg-slate-800/40 ${isAdminUser()?'cursor-grab':''}" ${isAdminUser()?`draggable="true" data-record-id="${escapeAttr(record.id)}" ondragstart="startCalibrationRowDrag(event)" ondragover="event.preventDefault()" ondrop="dropCalibrationRow(event)"`:''}>
+                        <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-400">${isAdminUser()?'☰ ':''}${rowIndex+1}</td>
                         <td class="border border-slate-700/70 px-2 py-1.5 text-center text-slate-300">${escapeHtml(record.code || '')}</td>
                         <td class="border border-slate-700/70 px-2 py-1.5 min-w-[120px] text-slate-400">${escapeHtml(record.area || record.section || first.area || '-')}</td>
                         ${cells}
@@ -5205,6 +5205,30 @@ function calcCalib(list, dateType='all', dateValue='') {
                 </details>`;
             }).join('');
             host.innerHTML = folderHtml || `<div class="p-6 text-center text-slate-500">No instruments match the current filters.</div>`;
+        }
+
+        let calibrationDraggedRecordId = null;
+        function startCalibrationRowDrag(event) {
+            calibrationDraggedRecordId = event.currentTarget?.dataset?.recordId || null;
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", calibrationDraggedRecordId || "");
+        }
+        function dropCalibrationRow(event) {
+            event.preventDefault();
+            const targetId = event.currentTarget?.dataset?.recordId;
+            const sourceId = calibrationDraggedRecordId || event.dataTransfer.getData("text/plain");
+            calibrationDraggedRecordId = null;
+            if (!isAdminUser() || !sourceId || !targetId || sourceId === targetId) return;
+            const source = equipmentList.find(x => String(x.id) === String(sourceId));
+            const target = equipmentList.find(x => String(x.id) === String(targetId));
+            if (!source || !target || normalizePlant(source.plant) !== normalizePlant(target.plant) || String(source.type||'') !== String(target.type||'')) return;
+            const siblings = equipmentList.filter(x => normalizePlant(x.plant) === normalizePlant(target.plant) && String(x.type||'') === String(target.type||''));
+            const ordered = siblings.filter(x => String(x.id) !== String(sourceId));
+            const targetIndex = ordered.findIndex(x => String(x.id) === String(targetId));
+            ordered.splice(Math.max(0,targetIndex), 0, source);
+            ordered.forEach((item,index) => item.sortOrder = index);
+            saveStorage();
+            renderCalibModule();
         }
 
         function getSubCalibStatus(sched, calib) {
@@ -5247,16 +5271,29 @@ function calcCalib(list, dateType='all', dateValue='') {
             return escapeHtml(String(value ?? ""));
         }
 
-        function makeCalibrationCodeRow(code = "") {
+        function makeCalibrationCodeRow(code = "", area = "") {
             const row = document.createElement("div");
-            row.className = "calib-code-row flex items-center gap-2";
+            row.className = "calib-code-row flex flex-wrap items-center gap-2 rounded-lg border border-slate-700/50 bg-slate-900/40 p-1.5";
+            row.draggable = true;
             row.innerHTML = `
-                <span class="code-counter w-6 text-center text-[10px] font-bold text-blue-400"></span>
-                <input type="text" name="eq-code" required value="${escapeAttr(code)}" placeholder="Equipment Code (e.g. PI-56)" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white outline-none text-[11px]">
-                <button type="button" onclick="removeCalibrationCodeRow(this)" class="text-red-400 hover:text-red-300 px-1.5" title="Remove code">
-                    <i class="fa-solid fa-trash-can text-[10px]"></i>
-                </button>
+                <span class="drag-code cursor-grab px-1 text-slate-500" title="Drag to rearrange">☰</span>
+                <span class="code-counter w-5 text-center text-[10px] font-bold text-blue-400"></span>
+                <input type="text" name="eq-code" required value="${escapeAttr(code)}" placeholder="Equipment Code (e.g. PI-56)" class="min-w-[130px] flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white outline-none text-[11px]">
+                <input type="text" name="eq-area" value="${escapeAttr(area)}" placeholder="Area / Section for this code" class="min-w-[150px] flex-1 bg-slate-900 border border-emerald-700/50 rounded-lg px-2.5 py-1.5 text-white outline-none text-[11px]">
+                <button type="button" onclick="removeCalibrationCodeRow(this)" class="text-red-400 hover:text-red-300 px-1.5" title="Remove code"><i class="fa-solid fa-trash-can text-[10px]"></i></button>
             `;
+            row.addEventListener("dragstart", e => { row.classList.add("opacity-40"); e.dataTransfer.setData("text/plain","calibration-code-row"); });
+            row.addEventListener("dragend", () => { row.classList.remove("opacity-40"); renumberCalibrationGroups(); });
+            row.addEventListener("dragover", e => e.preventDefault());
+            row.addEventListener("drop", e => {
+                e.preventDefault();
+                const dragging = document.querySelector("#calibration-groups-container .calib-code-row.opacity-40");
+                if (dragging && dragging !== row && dragging.parentElement === row.parentElement) {
+                    const r = row.getBoundingClientRect();
+                    row.parentElement.insertBefore(dragging, e.clientY < r.top + r.height/2 ? row : row.nextSibling);
+                    renumberCalibrationGroups();
+                }
+            });
             return row;
         }
 
@@ -5454,13 +5491,13 @@ function calcCalib(list, dateType='all', dateValue='') {
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                         <span class="group-number text-[10px] font-bold text-blue-300 bg-blue-500/10 border border-blue-500/20 rounded px-2 py-0.5">Calibration Group</span>
-                        <span class="text-[9px] text-slate-500">Equipment codes are assigned inside each cycle. Multiple cycles and multiple External/Internal entries are retained.</span>
+                        <span class="text-[9px] text-slate-500">Each equipment code has its own Area / Section. Drag codes to arrange their masterlist order.</span>
                     </div>
                     <button type="button" onclick="removeCalibrationGroup(this)" class="text-red-400 hover:text-red-300 px-1.5" title="Remove group"><i class="fa-solid fa-trash-can text-[10px]"></i></button>
                 </div>
                 <div class="bg-slate-950/40 p-2 rounded-lg border border-slate-700/40">
                     <div class="flex items-center justify-between mb-1.5 gap-2">
-                        <span class="text-[10px] font-bold text-slate-300"><i class="fa-solid fa-barcode text-blue-400 mr-1"></i>EQUIPMENT CODES FOR THIS SINGLE ENTRY</span>
+                        <span class="text-[10px] font-bold text-slate-300"><i class="fa-solid fa-barcode text-blue-400 mr-1"></i>EQUIPMENT CODES + INDIVIDUAL AREA / SECTION (DRAG TO REORDER)</span>
                         <button type="button" onclick="addCalibrationCodeRow(this)" class="text-[10px] bg-slate-700 hover:bg-slate-600 text-white px-2 py-1 rounded-lg">+ Add Code</button>
                     </div>
                     <div class="calibration-code-list space-y-1.5"></div>
@@ -5474,7 +5511,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                 </div>`;
             const codeList = wrapper.querySelector('.calibration-code-list');
             const groupCodes = Array.isArray(group.codes) && group.codes.length ? group.codes : sharedCycles.flatMap(c => Array.isArray(c.codes) ? c.codes : []);
-            (groupCodes.length ? [...new Set(groupCodes.filter(Boolean))] : ['']).forEach(code => codeList.appendChild(makeCalibrationCodeRow(code)));
+            (groupCodes.length ? [...new Set(groupCodes.filter(Boolean))] : ['']).forEach(code => codeList.appendChild(makeCalibrationCodeRow(code, group.codeAreas?.[code] || '')));
             const list = wrapper.querySelector('.shared-cycles-list');
             (sharedCycles.length ? sharedCycles : [{}]).forEach((cycle, idx) => list.appendChild(makeSharedCalibrationCycle(cycle, idx)));
             renumberSharedCalibrationCycles(wrapper);
@@ -5548,7 +5585,9 @@ function calcCalib(list, dateType='all', dateValue='') {
             return [...document.querySelectorAll("#calibration-groups-container .calibration-group")].map(group => {
                 // Each visible calibration group is a distinct date group. Its equipment
                 // codes must travel with every cycle in that group when saved.
-                const codes = [...new Set([...group.querySelectorAll('.calibration-code-list input[name="eq-code"]')].map(i => i.value.trim()).filter(Boolean))];
+                const codeRows = [...group.querySelectorAll('.calib-code-row')];
+                const codeAreas = Object.fromEntries(codeRows.map(row => [row.querySelector('input[name="eq-code"]')?.value.trim(), row.querySelector('input[name="eq-area"]')?.value.trim() || '']).filter(([code]) => code));
+                const codes = [...new Set(codeRows.map(row => row.querySelector('input[name="eq-code"]')?.value.trim()).filter(Boolean))];
                 const calibrationCycles = [...group.querySelectorAll('.shared-cycles-list .shared-calibration-cycle')].map(row => ({
                     id: row.dataset.cycleId || ('cy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8)),
                     pr: '',
@@ -5561,6 +5600,7 @@ function calcCalib(list, dateType='all', dateValue='') {
                     pr: calibrationCycles.flatMap(c => [...(c.external || []), ...(c.internal || [])]).find(e => e.pr)?.pr || '',
                     po: calibrationCycles.flatMap(c => [...(c.external || []), ...(c.internal || [])]).find(e => e.po)?.po || '',
                     calibrationCycles,
+                    codeAreas,
                     externalCalibrations: calibrationCycles.flatMap(c => c.external),
                     internalCalibrations: calibrationCycles.flatMap(c => c.internal),
                     codes
@@ -5678,7 +5718,8 @@ function calcCalib(list, dateType='all', dateValue='') {
                     }
                     record.plant = shared.plant;
                     record.type = shared.type;
-                    record.area = shared.area || record.area || "";
+                    const submittedArea = groups.find(g => g.codes.some(v => String(v).trim().toLowerCase() === cleanCode.toLowerCase()))?.codeAreas?.[cleanCode];
+                    record.area = submittedArea !== undefined ? submittedArea : (shared.area || record.area || "");
                     if (group.pr) record.pr = group.pr;
                     if (group.po) record.po = group.po;
 
@@ -5796,6 +5837,7 @@ function calcCalib(list, dateType='all', dateValue='') {
             const container = document.getElementById("calibration-groups-container");
             container.innerHTML = "";
             const allCodes = [...new Set(recordsToEdit.map(record => String(record.code || '').trim()).filter(Boolean))];
+            const codeAreas = Object.fromEntries(recordsToEdit.map(record => [String(record.code || '').trim(), record.area || record.section || '']));
             const dateGroups = new Map();
             recordsToEdit.forEach(record => {
                 normalizeSharedCalibrationCycles(record).forEach((cycle, cycleIndex) => {
@@ -5857,15 +5899,16 @@ function calcCalib(list, dateType='all', dateValue='') {
                         pr: cycle.pr || recordsToEdit.find(record => record.pr)?.pr || '',
                         po: cycle.po || recordsToEdit.find(record => record.po)?.po || '',
                         calibrationCycles: [{...cycle, codes: cycleCodes}],
-                        codes: cycleCodes.length ? cycleCodes : allCodes
+                        codes: cycleCodes.length ? cycleCodes : allCodes,
+                        codeAreas
                     });
                 });
                 // Preserve codes that have no cycle data yet in a separate empty group.
                 const codesWithCycles = new Set(uniqueCycles.flatMap(cycle => cycle.codes || []).map(v => String(v || '').trim().toLowerCase()));
                 const codesWithoutCycles = allCodes.filter(code => !codesWithCycles.has(String(code).trim().toLowerCase()));
-                if (codesWithoutCycles.length) addCalibrationGroup({codes: codesWithoutCycles});
+                if (codesWithoutCycles.length) addCalibrationGroup({codes: codesWithoutCycles, codeAreas});
             } else {
-                addCalibrationGroup({codes:allCodes});
+                addCalibrationGroup({codes:allCodes, codeAreas});
             }
             document.getElementById("modal-equipment").classList.remove("hidden");
         }
