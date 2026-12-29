@@ -1721,6 +1721,7 @@ h2,h3,h4,h5{break-after:avoid;page-break-after:avoid}
                             </div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span id="folder-search-count" class="text-[10px] text-slate-400"></span>
+                                <button type="button" onclick="openFolderPdfPicker()" class="no-print px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap"><i class="fa-solid fa-file-pdf mr-1"></i>Folder PDF</button>
                                 <input type="search" id="folder-search" oninput="pasFilterFolders()" placeholder="Search folder or code..." aria-label="Search folder or equipment code" class="w-60 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
                                 <label for="calib-matrix-year" class="text-[10px] text-slate-400">Year</label>
                                 <select id="calib-matrix-year" onchange="renderCalibTable()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"></select>
@@ -8058,6 +8059,103 @@ pasPerPlantView({on:false,prefix:'uptime',scope:'uptime',titleId:'dt-pareto-titl
   found:d=>{const text=[d.code,getDowntimeEquipmentCode(d),d.equipment,d.line,d.category,d.notes,d.plant,d.start].map(v=>String(v||'')).join(' ').toLowerCase();
     return (document.getElementById('dt-history-search')?.value||'').trim().toLowerCase().split(/\s+/).every(t=>text.includes(t));},
   get:()=>chartDowntimePareto,set:c=>{chartDowntimePareto=c;}});
+</script>
+<script id="folder-pdf">
+(function(){
+  const LIB='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  const MONTHS=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const LOOK={'DONE':['Done',[209,250,229]],'OVERDUE, DONE':['Late',[255,237,213]],'OVERDUE':['Overdue',[254,226,226]],'PENDING':['Pending',[254,243,199]],'STSOK':['OK',[219,234,254]]};
+  const clean=v=>String(v??'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-');
+  const load=()=>window.jspdf?Promise.resolve():new Promise((ok,fail)=>{const t=document.createElement('script');t.src=LIB;t.onload=ok;t.onerror=()=>{t.remove();fail(new Error('Check your internet connection.'));};document.head.appendChild(t);});
+  const recordsOf=f=>equipmentList.filter(r=>String(r.folderId)===String(f.id))
+    .sort((a,b)=>String(a.code||'').localeCompare(String(b.code||''),undefined,{numeric:true}));
+
+  // Entries of one code in one month, same matching rule as the schedule on screen.
+  function entries(record,year,month){
+    const out=[];
+    normalizeSharedCalibrationCycles(record).forEach(cycle=>['external','internal'].forEach(type=>(cycle[type]||[]).forEach(e=>{
+      const sched=String(e.sched||e.dateSched||''), codes=Array.isArray(e.codes)?e.codes.map(x=>String(x).toLowerCase()):[];
+      if(sched.slice(0,4)!==year||Number(sched.slice(5,7))!==month) return;
+      if(codes.length&&!codes.includes(String(record.code||'').toLowerCase())) return;
+      const done=String(e.calib||e.dateCalib||''), status=getSubCalibStatus(sched,done);
+      const [label,color]=LOOK[status]||[status||'-',[241,245,249]];
+      out.push({text:`${type==='external'?'E':'I'} ${Number((done||sched).slice(8,10))||''}\n${label}`,color});
+    })));
+    return out;
+  }
+
+  async function build(folders){
+    await load();
+    const year=document.getElementById('calib-matrix-year')?.value||String(new Date().getFullYear());
+    const pdf=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'landscape'});
+    const L=8, W=281, BOTTOM=198, widths=[10,34,33,...MONTHS.map(()=>17)], head=['No.','Equipment code','Area / Section',...MONTHS];
+    let y=0;
+    const cell=(x,w,h,text,fill,style,size)=>{
+      pdf.setFillColor(...fill); pdf.setDrawColor(148,163,184); pdf.rect(x,y,w,h,'FD');
+      pdf.setFont('helvetica',style||'normal'); pdf.setFontSize(size||8); pdf.setTextColor(30,41,59);
+      pdf.text(pdf.splitTextToSize(clean(text),w-2),x+1,y+3.5);
+    };
+    const header=(folder,count,continued)=>{
+      y=14; pdf.setFont('helvetica','bold'); pdf.setFontSize(14); pdf.setTextColor(30,41,59);
+      pdf.text(clean(`${folder.name}${continued?' (continued)':''}`),L,y); y+=6;
+      pdf.setFont('helvetica','normal'); pdf.setFontSize(9);
+      pdf.text(clean(`${folder.group?folder.group+'  |  ':''}${folder.plant}  |  Area: ${folder.area||'Not set'}  |  Year ${year}  |  ${count} codes  |  E = external, I = internal, number = day`),L,y); y+=4;
+      let x=L; head.forEach((t,i)=>{ cell(x,widths[i],7,t,[203,213,225],'bold'); x+=widths[i]; }); y+=7;
+    };
+    folders.forEach((folder,n)=>{
+      if(n) pdf.addPage();
+      const records=recordsOf(folder);
+      header(folder,records.length);
+      if(!records.length){ cell(L,W,7,'No equipment codes in this folder.',[255,255,255]); return; }
+      records.forEach((r,i)=>{
+        const months=MONTHS.map((_,m)=>entries(r,year,m+1));
+        const texts=[String(i+1),r.code||'-',r.area||folder.area||''];
+        pdf.setFontSize(8); pdf.setFont('helvetica','normal');
+        const lines=Math.max(1,...texts.map((t,c)=>pdf.splitTextToSize(clean(t),widths[c]-2).length));
+        // A row is measured first and never split across pages.
+        const h=Math.max(6,lines*3.4+2,...months.map(list=>list.length*7+1));
+        if(y+h>BOTTOM){ pdf.addPage(); header(folder,records.length,true); }
+        let x=L; texts.forEach((t,c)=>{ cell(x,widths[c],h,t,[255,255,255]); x+=widths[c]; });
+        months.forEach(list=>{
+          cell(x,17,h,'',[255,255,255]);
+          list.forEach((e,k)=>{ pdf.setFillColor(...e.color); pdf.rect(x+0.5,y+0.5+k*7,16,6.5,'F'); pdf.setFontSize(7); pdf.text(clean(e.text),x+1.5,y+3+k*7); });
+          x+=17;
+        });
+        y+=h;
+      });
+    });
+    const pages=pdf.getNumberOfPages();
+    for(let i=1;i<=pages;i++){ pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(100,116,139); pdf.text(`Page ${i} of ${pages}`,L+W,205,{align:'right'}); }
+    const name=folders.length===1?String(folders[0].name).replace(/[^\w\- ]+/g,'').trim():`${folders.length}_Folders`;
+    pdf.save(`Calibration_${name}_${year}.pdf`);
+  }
+
+  window.openFolderPdfPicker=function(){
+    const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
+    if(!folders.length) return alert('No instrument folders for this plant.');
+    const wrap=document.createElement('div');
+    wrap.className='no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4';
+    wrap.innerHTML='<div class="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-800 p-5 text-slate-200"><h3 class="font-bold text-white mb-3">Folder PDF: choose instruments</h3><label class="flex gap-2 text-xs font-bold pb-2 border-b border-slate-700"><input type="checkbox" data-all> Select all</label><div data-list class="max-h-72 overflow-y-auto py-2 space-y-2"></div><div class="flex justify-end gap-2 pt-3"><button type="button" data-cancel class="px-4 py-2 rounded-xl bg-slate-700 text-xs font-bold">Cancel</button><button type="button" data-ok class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Save PDF</button></div></div>';
+    const q=x=>wrap.querySelector(x), listEl=q('[data-list]');
+    const row=(text,cls)=>{ const l=document.createElement('label'); l.className='flex gap-2 text-xs cursor-pointer '+cls; const b=document.createElement('input'); b.type='checkbox'; const t=document.createElement('span'); t.textContent=text; l.append(b,t); listEl.appendChild(l); return b; };
+    const chosen=[];
+    [...new Set(folders.map(f=>String(f.group||'').trim()))].sort().forEach(group=>{
+      const members=folders.filter(f=>String(f.group||'').trim()===group);
+      const parent=group?row(`${group} (whole main folder)`,'font-bold text-sky-300'):null;
+      const boxes=members.map(f=>{ const b=row(`${f.name} (${f.plant}, ${recordsOf(f).length} codes)`,group?'pl-5':''); chosen.push([b,f]); return b; });
+      if(parent) parent.onchange=()=>boxes.forEach(b=>b.checked=parent.checked);
+    });
+    q('[data-all]').onchange=e=>listEl.querySelectorAll('input').forEach(b=>b.checked=e.target.checked);
+    q('[data-cancel]').onclick=()=>wrap.remove();
+    q('[data-ok]').onclick=async()=>{
+      const picked=chosen.filter(([b])=>b.checked).map(([,f])=>f);
+      if(!picked.length) return alert('Tick at least one folder.');
+      try{ await build(picked); wrap.remove(); }
+      catch(e){ console.error(e); alert('Could not create the PDF. '+e.message); }
+    };
+    document.body.appendChild(wrap);
+  };
+})();
 </script>
 </body>
 </html>
