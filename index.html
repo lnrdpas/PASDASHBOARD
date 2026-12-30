@@ -7370,7 +7370,7 @@ function copyInstrumentFolder(folderId){
   PAS_CAL_FOLDERS.push(copy); pasClosedGroups.delete(group);
   // Codes and areas only. Calibration history stays with the original.
   const base=Date.now()*1000;
-  equipmentList.filter(r=>String(r.folderId)===String(folderId)).forEach((r,n)=>equipmentList.push({id:base+n,folderId:copy.id,plant:r.plant,type:name,area:r.area||'',code:r.code||'',pr:'',po:'',calibrationCycles:[],externalCalibrations:[],internalCalibrations:[]}));
+  equipmentList.filter(r=>String(r.folderId)===String(folderId)).forEach((r,n)=>equipmentList.push({id:base+n,folderId:copy.id,plant:r.plant,type:name,area:r.area||'',code:r.code||'',pr:'',po:'',calibrationCycles:[],externalCalibrations:[],internalCalibrations:[],pasOrder:r.pasOrder}));
   saveStorage(); pasSaveFolders();
   renderCalibModule(); renderSummaryModule(); renderCalendarModule();
 }
@@ -7429,7 +7429,7 @@ function pasCodeDragStart(event,recordId){
   pasDraggingRecordId=String(recordId);
   event.dataTransfer.effectAllowed='move';
   event.dataTransfer.setData('text/plain',pasDraggingRecordId);
-  event.currentTarget.classList.add('opacity-40');
+  const row=event.currentTarget.closest('tr'); event.dataTransfer.setDragImage(row,20,10); row.classList.add('opacity-40');
 }
 function pasCodeDragOver(event){
   if(!pasDraggingRecordId)return;
@@ -7441,7 +7441,7 @@ function pasCodeDrop(event,targetId,folderId){
   event.preventDefault(); event.currentTarget.classList.remove('ring-2','ring-sky-400');
   const sourceId=pasDraggingRecordId||event.dataTransfer.getData('text/plain');
   if(!sourceId||String(sourceId)===String(targetId))return;
-  const rows=equipmentList.filter(r=>String(r.folderId)===String(folderId)).sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
+  const rows=equipmentList.filter(r=>String(r.folderId)===String(folderId)).sort((a,b)=>(a.pasOrder??1e9)-(b.pasOrder??1e9));
   const from=rows.findIndex(r=>String(r.id)===String(sourceId)),to=rows.findIndex(r=>String(r.id)===String(targetId));
   if(from<0||to<0)return;
   const [moved]=rows.splice(from,1); rows.splice(to,0,moved);
@@ -7548,7 +7548,7 @@ function renderCalibrationMonthMatrix(records){
   const folders=PAS_CAL_FOLDERS.filter(f=>currentPlant==='ALL'||normalizePlant(f.plant)===normalizePlant(currentPlant));
   const openIds=new Set([...host.querySelectorAll('details[open]')].map(d=>d.id));
   host.innerHTML=pasGroupFolders(folders,f=>{
-    const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
+    const list=(records||[]).filter(r=>String(r.folderId)===String(f.id)).sort((a,b)=>(a.pasOrder??1e9)-(b.pasOrder??1e9));
     const rows=list.map((r,i)=>{
       const cells=months.map((m,mi)=>{
         const entries=[];
@@ -7556,7 +7556,7 @@ function renderCalibrationMonthMatrix(records){
         if(!entries.length)return `<td class="border border-slate-700/70 p-1 text-center"><button type="button" ${isAdminUser()?`onclick="openNewCalibrationMonthEditor('${escapeAttr(r.id)}','${year}',${mi+1})"`:'disabled'} class="w-full rounded px-1 py-2 text-[9px] text-slate-500 hover:bg-sky-500/10">＋ Add</button></td>`;
         return `<td class="border border-slate-700/70 p-1"><div class="flex flex-col gap-1">${entries.map(x=>{const st=getSubCalibStatus(x.e.sched||'',x.e.calib||'');return `<button type="button" ${isAdminUser()?`onclick="openCalibrationOccurrenceEditor(['${escapeAttr(r.id)}'],'${escapeAttr(x.c.id)}','${x.t}',${x.ei})"`:'disabled'} class="w-full rounded border px-1 py-1 text-[9px] ${st==='DONE'||st==='OVERDUE, DONE'?'bg-emerald-500/15 text-emerald-300':st==='OVERDUE'?'bg-red-500/15 text-red-300':'bg-blue-500/10 text-blue-300'}">${x.t==='external'?'E':'I'} · ${escapeHtml(x.e.sched||'')}<span class="block">${escapeHtml(x.e.pr||'')} ${escapeHtml(x.e.po||'')}</span></button>`}).join('')}</div></td>`;
       }).join('');
-      return `<tr data-pas-record-id="${escapeAttr(r.id)}" ${isAdminUser()?`draggable="true" ondragstart="pasCodeDragStart(event,'${escapeAttr(r.id)}')" ondragover="pasCodeDragOver(event)" ondragleave="pasCodeDragLeave(event)" ondrop="pasCodeDrop(event,'${escapeAttr(r.id)}','${escapeAttr(f.id)}')" ondragend="pasCodeDragEnd(event)"`:''}>${isAdminUser()?`<td class="border border-slate-700/70 p-2 text-center"><input type="checkbox" class="pas-copy-box w-4 h-4" value="${escapeAttr(r.id)}" ${pasCopySelected.has(String(r.id))?'checked':''} ${String(r.code||'').trim()?'':'disabled title="Enter a code first"'} onchange="pasToggleCopy(this.value,this.checked)"></td><td class="border border-slate-700/70 p-2 text-center"><span title="Drag this row up or down to reorder" class="inline-flex items-center justify-center w-7 h-7 rounded bg-slate-700 border border-slate-500 text-slate-100 cursor-grab active:cursor-grabbing select-none text-sm">☰</span></td>`:''}<td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-area-id="${escapeAttr(r.id)}" value="${escapeAttr(r.area||'')}" placeholder="Enter area / section" onchange="pasSaveEquipmentArea('${escapeAttr(r.id)}',this.value)" class="w-36 min-w-32 bg-slate-950 border border-sky-700/70 rounded px-2 py-1.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500">`:escapeHtml(r.area||f.area||'Not set')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold whitespace-nowrap">Copy to ticked</button> <button type="button" onclick="pasDeleteRow('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-red-500/15 text-red-300 text-[9px] font-bold whitespace-nowrap">Delete</button>`:''}</td></tr>`;
+      return `<tr data-pas-record-id="${escapeAttr(r.id)}" ${isAdminUser()?`ondragover="pasCodeDragOver(event)" ondragleave="pasCodeDragLeave(event)" ondrop="pasCodeDrop(event,'${escapeAttr(r.id)}','${escapeAttr(f.id)}')"`:''}>${isAdminUser()?`<td class="border border-slate-700/70 p-2 text-center"><input type="checkbox" class="pas-copy-box w-4 h-4" value="${escapeAttr(r.id)}" ${pasCopySelected.has(String(r.id))?'checked':''} ${String(r.code||'').trim()?'':'disabled title="Enter a code first"'} onchange="pasToggleCopy(this.value,this.checked)"></td><td class="border border-slate-700/70 p-2 text-center"><span draggable="true" ondragstart="pasCodeDragStart(event,'${escapeAttr(r.id)}')" ondragend="pasCodeDragEnd(event)" title="Drag this row up or down to reorder" class="inline-flex items-center justify-center w-7 h-7 rounded bg-slate-700 border border-slate-500 text-slate-100 cursor-grab active:cursor-grabbing select-none text-sm">☰</span></td>`:''}<td class="border border-slate-700/70 p-2 text-center">${i+1}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-code-id="${escapeAttr(r.id)}" value="${escapeAttr(r.code||'')}" placeholder="Enter equipment code" onchange="pasSaveEquipmentCode('${escapeAttr(r.id)}',this.value)" class="w-32 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white">`:escapeHtml(r.code||'')}</td><td class="border border-slate-700/70 p-2">${isAdminUser()?`<input data-pas-area-id="${escapeAttr(r.id)}" value="${escapeAttr(r.area||'')}" placeholder="Enter area / section" onchange="pasSaveEquipmentArea('${escapeAttr(r.id)}',this.value)" class="w-36 min-w-32 bg-slate-950 border border-sky-700/70 rounded px-2 py-1.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500">`:escapeHtml(r.area||f.area||'Not set')}</td>${cells}<td class="border border-slate-700/70 p-1 text-center">${isAdminUser()?`<button type="button" onclick="copyCalibrationDataToCode('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-300 text-[9px] font-bold whitespace-nowrap">Copy to ticked</button> <button type="button" onclick="pasDeleteRow('${escapeAttr(r.id)}',this)" class="px-2 py-1 rounded bg-red-500/15 text-red-300 text-[9px] font-bold whitespace-nowrap">Delete</button>`:''}</td></tr>`;
     }).join('');
     return `<details id="pas-folder-${escapeAttr(f.id)}" class="mb-3 rounded-xl border border-slate-700/70 bg-slate-900/70 overflow-hidden"><summary class="cursor-pointer flex items-center gap-3 p-3 hover:bg-slate-800/70"><span class="text-amber-400 text-lg">📁</span><b class="text-sm">${escapeHtml(f.name)}</b><span class="text-[10px] text-slate-400">${escapeHtml(f.plant)} · ${escapeHtml(f.area||'Area not set')}</span><span class="ml-auto text-[10px] bg-slate-700 rounded-full px-2 py-1">${list.length} code${list.length===1?'':'s'}</span>${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();editInstrumentFolder('${escapeAttr(f.id)}')" class="ml-1 px-2 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold hover:bg-sky-500/25" title="Edit folder name, plant and area"><i class="fa-solid fa-pen mr-1"></i>Edit Folder</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();moveInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-folder-open mr-1"></i>Move</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();copyInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-slate-700 border border-slate-600 text-slate-200 text-[9px] font-bold hover:bg-slate-600"><i class="fa-solid fa-copy mr-1"></i>Copy</button>`:''}${isAdminUser()?`<button type="button" onclick="event.preventDefault();event.stopPropagation();deleteInstrumentFolder('${escapeAttr(f.id)}')" class="px-2 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-[9px] font-bold hover:bg-red-500/25" title="Delete this folder and its records"><i class="fa-solid fa-trash mr-1"></i>Delete Folder</button>`:''}<span class="text-xs text-slate-400">Open table ▾</span></summary><div class="p-2 border-t border-slate-700/70"><div class="overflow-x-auto"><table class="min-w-[1200px] w-full text-[10px] border-collapse"><thead class="bg-slate-800/90"><tr>${isAdminUser()?'<th class="border border-slate-700 px-2 py-2"><input type="checkbox" class="w-4 h-4" title="Select all codes" onchange="pasToggleCopyAll(this)"></th><th class="border border-slate-700 px-2 py-2">MOVE ☰</th>':''}<th class="border border-slate-700 px-2 py-2">NO.</th><th class="border border-slate-700 px-2 py-2">EQUIPMENT CODE</th><th class="border border-slate-700 px-2 py-2">AREA / SECTION</th>${months.map(m=>`<th class="border border-slate-700 px-2 py-2">${m}</th>`).join('')}<th class="border border-slate-700 px-2 py-2">ACTIONS</th></tr></thead><tbody>${rows||`<tr><td colspan="17" class="p-5 text-center text-slate-500">Empty folder — add equipment codes below.</td></tr>`}</tbody></table></div>${isAdminUser()?`<button onclick="addInstrumentCodeToFolder('${escapeAttr(f.id)}')" class="mt-3 px-3 py-2 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">＋ Add Equipment-Code Row Below Last Row</button>`:''}${pasCopyNote?.folderId===f.id?`<p class="text-[11px] text-emerald-400 mt-2">${escapeHtml(pasCopyNote.text)}</p>`:''}<p class="text-[10px] text-slate-400 mt-2">To copy: tick one or more codes, then press “Copy to ticked” on the row you want to copy from.</p><p class="text-[9px] text-slate-500 mt-2">Click a month cell to add or edit PR, PO, schedule date, calibration date, and calibrated by. Copied details remain editable.</p></div></details>`;
   })||'<div class="p-6 text-center text-slate-500">No instrument folders. Click Add Instrument Folder to create one.</div>';
@@ -8083,7 +8083,8 @@ function pasPerPlantView(cfg){
   const title=document.getElementById(cfg.titleId), body=document.getElementById(cfg.bodyId);
   const codeDetails=body?.closest(cfg.card);
   if(!title||!codeDetails||typeof window[cfg.hook]!=='function') return;
-  let perPlant=cfg.on;
+  let perPlant=cfg.on, showAll=false;
+  const hidden=new Set();
   const toggle=document.createElement('label');
   toggle.className='no-print flex items-center gap-1 text-[10px] font-bold text-slate-300 cursor-pointer whitespace-nowrap';
   toggle.innerHTML='<input type="checkbox"> Compare per plant';
@@ -8107,9 +8108,11 @@ function pasPerPlantView(cfg){
 
   function draw(){
     const canvas=document.getElementById(cfg.canvasId);
-    const sets=periods(), all=sets.flatMap(p=>p.logs), total=hrs(all);
-    const plants=currentPlant==='ALL'?pasPlantList():[currentPlant];
-    all.forEach(d=>{ if(currentPlant==='ALL'&&!plants.some(p=>normalizePlant(p)===normalizePlant(d.plant))) plants.push(d.plant||'Unassigned'); });
+    const sets=periods(), everything=sets.flatMap(p=>p.logs);
+    const available=currentPlant==='ALL'?pasPlantList():[currentPlant];
+    everything.forEach(d=>{ if(currentPlant==='ALL'&&!available.some(p=>normalizePlant(p)===normalizePlant(d.plant))) available.push(d.plant||'Unassigned'); });
+    const plants=available.filter(p=>!hidden.has(p));
+    const all=everything.filter(d=>plants.some(p=>normalizePlant(p)===normalizePlant(d.plant))), total=hrs(all);
     const of=(list,plant)=>list.filter(d=>normalizePlant(d.plant)===normalizePlant(plant));
     plants.sort((a,b)=>hrs(of(all,b))-hrs(of(all,a)));
     let run=0;
@@ -8126,23 +8129,44 @@ function pasPerPlantView(cfg){
         scales:{x:{ticks:{color:'#cbd5e1'}},y:{beginAtZero:true,ticks:{color:'#94a3b8'},title:{display:true,text:'Hours',color:'#94a3b8'}},
           y1:{position:'right',min:0,max:100,grid:{display:false},ticks:{color:'#94a3b8',callback:v=>v+'%'}}}}}));
 
-    const share=h=>total?`${(h/total*100).toFixed(1)}%`:'0%';
-    const cells=list=>sets.map(s=>`<td class="py-1.5 px-2 text-center">${list(s.logs).length}</td><td class="py-1.5 px-2 text-center">${hrs(list(s.logs)).toFixed(1)} hrs</td>`).join('');
-    const rows=plants.map(plant=>{
-      const mine=of(all,plant), groups=new Map();
-      mine.forEach(d=>{ const k=JSON.stringify([name(d.equipment),name(d.category)]); groups.set(k,[...(groups.get(k)||[]),d]); });
-      const head=`<tr class="bg-sky-500/10 font-bold text-white"><td class="py-1.5 px-2" colspan="2">${escapeHtml(plant)}</td>${cells(l=>of(l,plant))}<td class="py-1.5 px-2 text-center">${share(hrs(mine))}</td></tr>`;
-      const items=[...groups].sort((a,b)=>hrs(b[1])-hrs(a[1])).map(([k,group])=>{
-        const [equipment,failure]=JSON.parse(k), match=l=>of(l,plant).filter(d=>name(d.equipment)===equipment&&name(d.category)===failure);
-        return `<tr><td class="py-1.5 px-2 pl-5">${escapeHtml(equipment)}</td><td class="py-1.5 px-2">${escapeHtml(failure)}</td>${cells(match)}<td class="py-1.5 px-2 text-center">${share(hrs(group))}</td></tr>`;
-      }).join('');
-      return head+(items||`<tr><td class="py-1.5 px-2 pl-5 text-slate-500" colspan="${3+sets.length*2}">No downtime recorded</td></tr>`);
+    // Each plant has its own ranking; a code is counted only inside its own plant.
+    function ranking(logs){
+      const codes=new Map();
+      logs.forEach(d=>{
+        const code=name(getDowntimeEquipmentCode(d)||'Unassigned').toUpperCase();
+        const row=codes.get(code)||{code,total:0,types:new Map()};
+        const h=downtimeHours(d), type=name(d.category);
+        row.total+=h; row.types.set(type,(row.types.get(type)||0)+h); codes.set(code,row);
+      });
+      return [...codes.values()].sort((a,b)=>b.total-a.total||a.code.localeCompare(b.code,undefined,{numeric:true}));
+    }
+    const pct=(h,t)=>t?Math.round(h/t*100):0;
+    const split=row=>[...row.types].sort((a,b)=>b[1]-a[1]).map(([t,h])=>`${escapeHtml(t)} ${pct(h,row.total)}%`).join(' · ');
+    const edge='border-l border-slate-600 ';
+    const blocks=sets.map(set=>{
+      const lists=plants.map(p=>ranking(of(set.logs,p)));
+      const longest=Math.max(0,...lists.map(l=>l.length)), shown=showAll?longest:Math.min(longest,5);
+      const rows=Array.from({length:shown},(_,i)=>`<tr><td class="py-1.5 px-2 text-center text-slate-400">${i+1}</td>${lists.map(l=>{
+        const r=l[i];
+        return r?`<td class="${edge}py-1.5 px-2 font-bold text-white">${escapeHtml(r.code)}</td><td class="py-1.5 px-2 whitespace-nowrap">${r.total.toFixed(1)} hrs</td><td class="py-1.5 px-2 text-[10px]">${split(r)}</td>`
+          :`<td class="${edge}py-1.5 px-2"></td><td></td><td></td>`;
+      }).join('')}</tr>`).join('');
+      return `${sets.length>1?`<h6 class="text-xs font-bold text-sky-300">${escapeHtml(set.label)}</h6>`:''}
+        <div class="overflow-x-auto rounded-xl border border-slate-700/50"><table class="w-full text-left text-xs text-slate-300">
+        <thead class="bg-slate-900/90 text-slate-400"><tr><th rowspan="2" class="py-1.5 px-2 text-center">Rank</th>
+        ${plants.map((p,n)=>`<th colspan="3" class="${edge}py-1.5 px-2 text-center text-white">${escapeHtml(p)}: ${hrs(of(set.logs,p)).toFixed(1)} hrs, ${lists[n].length} code${lists[n].length===1?'':'s'}</th>`).join('')}</tr>
+        <tr>${plants.map(()=>`<th class="${edge}py-1.5 px-2">Equipment Code</th><th class="py-1.5 px-2">Downtime</th><th class="py-1.5 px-2">Failure Breakdown</th>`).join('')}</tr></thead>
+        <tbody class="divide-y divide-slate-700/40">${rows||`<tr><td colspan="${1+plants.length*3}" class="p-3 text-center text-slate-500">No downtime recorded</td></tr>`}</tbody></table></div>`;
     }).join('');
-    details.innerHTML=`<h5 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Downtime Details per Plant and Category</h5>
-      <div class="overflow-x-auto rounded-xl border border-slate-700/50"><table class="w-full text-left text-xs text-slate-300">
-      <thead class="bg-slate-900/90 text-slate-400 uppercase"><tr><th class="py-1.5 px-2">Equipment Category</th><th class="py-1.5 px-2">Failure Category</th>
-      ${sets.map(s=>{const tag=sets.length>1?escapeHtml(s.label)+' ':'';return `<th class="py-1.5 px-2 text-center">${tag}Events</th><th class="py-1.5 px-2 text-center">${tag}Downtime</th>`;}).join('')}
-      <th class="py-1.5 px-2 text-center">Share</th></tr></thead><tbody class="divide-y divide-slate-700/40">${rows}</tbody></table></div>`;
+    details.innerHTML=`<div class="flex flex-wrap items-center gap-3 text-xs">
+        <h5 class="font-bold text-slate-300 uppercase tracking-wider mr-auto">Equipment Downtime Ranking by Plant</h5>
+        ${available.length>1?available.map(p=>`<label class="no-print flex items-center gap-1 cursor-pointer"><input type="checkbox" data-plant="${escapeAttr(p)}" ${hidden.has(p)?'':'checked'}> ${escapeHtml(p)}</label>`).join(''):''}
+        <button type="button" data-all class="no-print px-2 py-1 rounded-lg bg-slate-700 font-bold text-white">${showAll?'Show top 5':'Show all codes'}</button>
+      </div>${blocks}`;
+    details.querySelector('[data-all]').onclick=()=>{ showAll=!showAll; window[cfg.render](); };
+    details.querySelectorAll('[data-plant]').forEach(box=>box.onchange=()=>{
+      box.checked?hidden.delete(box.dataset.plant):hidden.add(box.dataset.plant); window[cfg.render]();
+    });
   }
 
   function apply(){
@@ -8175,7 +8199,7 @@ pasPerPlantView({on:false,prefix:'uptime',scope:'uptime',titleId:'dt-pareto-titl
   // Match the on-screen Calibration Tracker order exactly. Do not alphabetize
   // equipment codes in PDF export; pasOrder is the saved drag-and-drop order.
   const recordsOf=f=>equipmentList.filter(r=>String(r.folderId)===String(f.id))
-    .sort((a,b)=>(Number(a.pasOrder)||0)-(Number(b.pasOrder)||0));
+    .sort((a,b)=>(a.pasOrder??1e9)-(b.pasOrder??1e9));
 
   // Entries of one code in one month, same matching rule as the schedule on screen.
   function entries(record,year,month){
@@ -8262,6 +8286,47 @@ pasPerPlantView({on:false,prefix:'uptime',scope:'uptime',titleId:'dt-pareto-titl
     };
     document.body.appendChild(wrap);
   };
+})();
+</script>
+<script id="delete-guard">
+// Every delete or remove button needs two confirmations before anything happens.
+(function(){
+  // These already show their own confirmation afterwards, so they get one dialog first.
+  const HAS_OWN=/deleteCloudUser|deleteSubUser|delete\w*Category|removeCalibrationEditCode|deleteInstrumentFolder|deleteDowntime\(|deleteProject\(/;
+  let passing=null, open=false;
+  function ask(message,yes){
+    return new Promise(done=>{
+      const wrap=document.createElement('div');
+      wrap.className='no-print fixed inset-0 flex items-center justify-center bg-black/70 p-4';
+      wrap.style.zIndex='9999';
+      wrap.innerHTML='<div role="alertdialog" class="w-full max-w-sm rounded-2xl border border-red-500/40 bg-slate-800 p-5 text-slate-200"><h3 class="font-bold text-white mb-2">Confirm delete</h3><p class="text-sm mb-4"></p><div class="flex justify-end gap-2"><button type="button" data-no class="px-4 py-2 rounded-xl bg-slate-600 text-white text-xs font-bold">Cancel</button><button type="button" data-yes class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold"></button></div></div>';
+      wrap.querySelector('p').textContent=message;
+      const ok=wrap.querySelector('[data-yes]'), no=wrap.querySelector('[data-no]');
+      ok.textContent=yes;
+      const close=result=>{ wrap.remove(); done(result); };
+      ok.onclick=()=>close(true); no.onclick=()=>close(false);
+      wrap.onkeydown=e=>{ if(e.key==='Escape') close(false); };
+      document.body.appendChild(wrap); no.focus(); // Enter key cancels by default
+    });
+  }
+  window.addEventListener('click',async e=>{
+    const btn=e.target.closest?.('button');
+    if(!btn||btn===passing||btn.closest('[role="alertdialog"]')) return;
+    const code=btn.getAttribute('onclick')||'', label=btn.textContent.trim();
+    if(!/delete|removeCalibration|removeShared|\.remove\(\)/i.test(code) && !/^(delete|click again to delete)/i.test(label)
+       && !/^(delete|remove)/i.test(btn.title||'')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if(open) return;
+    open=true;
+    try{
+      const own=HAS_OWN.test(code)||(!code&&label==='Delete');
+      if(!await ask('Do you want to delete this item?','Delete')) return;
+      if(!own && !await ask('Please confirm again. This may not be undone.','Yes, delete it')) return;
+      if(!btn.isConnected) return alert('The page refreshed. Please click Delete again.');
+      if(/pasDelete(Row|Entry)/.test(code)) btn.dataset.armed='1'; // replaces the old "click again" step
+      passing=btn; btn.click();
+    } finally { passing=null; open=false; }
+  },true);
 })();
 </script>
 </body>
